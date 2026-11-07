@@ -1,0 +1,19 @@
+/* Global reset. This file is intentionally tiny — almost all of this app's
+   styling lives inline in the components themselves (see the `style={{ ... }}`
+   props throughout src/components and App.tsx), which keeps each file
+   self-contained while you're learning the codebase. */
+
+* {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+}
+
+body {
+  font-family: Inter, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
