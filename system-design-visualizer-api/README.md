@@ -17,8 +17,9 @@ AI diagram review endpoint backed by Groq.
 
 ## Setup
 
-1. Open `src/main/resources/application.properties`, set your Postgres
-   username/password
+1. Install and start PostgreSQL locally, create a database named `sdv`, and
+   set `SPRING_DATASOURCE_USERNAME` / `SPRING_DATASOURCE_PASSWORD` if your
+   local credentials differ from the defaults in `application.properties`.
 2. Make sure `GROQ_API_KEY` is set in your environment (see the project's
    Spring Boot learning guide for how to set this on Windows)
 3. From this folder:
