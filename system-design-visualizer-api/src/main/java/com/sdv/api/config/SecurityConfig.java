@@ -3,6 +3,7 @@ package com.sdv.api.config;
 import java.util.List;
 
 import org.springframework.context.annotation.Bean;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -32,6 +33,9 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final UserDetailsService userDetailsService;
+
+    @Value("${app.cors.allowed-origins}")
+    private String[] allowedOrigins;
 
     public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter, UserDetailsService userDetailsService) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
@@ -71,13 +75,7 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        // Add your deployed frontend's URL here too once you host it.
-        // config.setAllowedOrigins(List.of("http://localhost:5173"));
-        config.setAllowedOrigins(List.of(
-             "http://localhost:5173",
-             "https://system-design-visualizerr-sigma.vercel.app"
-        ));
-        // config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        config.setAllowedOrigins(List.of(allowedOrigins));
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
         config.setAllowCredentials(true);
@@ -101,14 +99,6 @@ public class SecurityConfig {
                 // valid JWT. This is what makes the API easy to scale
                 // horizontally later (no shared session store needed).
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                // .authorizeHttpRequests(auth -> auth
-                //         // Registering and logging in obviously can't require being logged in already.
-                //         .requestMatchers("/api/auth/**").permitAll()
-                //         // Templates are public reference data, no login needed to view them.
-                //         .requestMatchers("/api/templates/**").permitAll()
-                //         // Everything else (saving/loading diagrams) requires a valid JWT.
-                //         .anyRequest().authenticated()
-                // )
                 .authorizeHttpRequests(auth -> auth
                 // Preflight (OPTIONS) requests never carry a login token by
                 // design — browsers send them before the real request purely to
@@ -118,7 +108,6 @@ public class SecurityConfig {
                 .requestMatchers(org.springframework.http.HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers("/api/auth/**").permitAll()
                 .requestMatchers("/api/templates/**").permitAll()
-                //Mit
                 .requestMatchers("/ws").permitAll()
                 .anyRequest().authenticated()
                 )

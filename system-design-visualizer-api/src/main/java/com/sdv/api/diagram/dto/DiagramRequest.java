@@ -20,6 +20,11 @@ public class DiagramRequest {
     @NotNull(message = "edges is required (send an empty array if there are none)")
     private JsonNode edges;
 
+    private Long baseVersion;
+
+    public Long getBaseVersion() { return baseVersion; }
+    public void setBaseVersion(Long baseVersion) { this.baseVersion = baseVersion; }
+
     public String getName() {
         return name;
     }

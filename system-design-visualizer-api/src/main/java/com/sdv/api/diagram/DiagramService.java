@@ -13,7 +13,12 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.security.SecureRandom;
+import org.springframework.transaction.annotation.Transactional;
 import com.sdv.api.diagram.dto.ShareResponse;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
 @Service
 public class DiagramService {
@@ -21,71 +26,64 @@ public class DiagramService {
     private final DiagramRepository diagramRepository;
     private final UserRepository userRepository;
     private final ObjectMapper objectMapper; // Jackson's JSON <-> Java converter, auto-provided by Spring Boot
-    // add these two fields + update the constructor to accept the new repository:
     private final DiagramCollaboratorRepository collaboratorRepository;
+    private final JoinRateLimiter joinRateLimiter;
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     public DiagramService(
             DiagramRepository diagramRepository,
             UserRepository userRepository,
             ObjectMapper objectMapper,
-            DiagramCollaboratorRepository collaboratorRepository
+            DiagramCollaboratorRepository collaboratorRepository,
+            JoinRateLimiter joinRateLimiter
     ) {
         this.diagramRepository = diagramRepository;
         this.userRepository = userRepository;
         this.objectMapper = objectMapper;
         this.collaboratorRepository = collaboratorRepository;
+        this.joinRateLimiter = joinRateLimiter;
     }
 
-    //methods for unique code generation and sharing diagrams with collaborators will be added here in the future.
-    // add this: generates and saves a random 6-character code. Only the OWNER
-// can turn sharing on for their own diagram — collaborators can't re-share
-// it further, at least not in this first version.
-public ShareResponse enableSharing(Long id, String username) {
-    Diagram diagram = findOwnedOrThrow(id, username); // existing owner-only check, reused as-is
-    if (diagram.getShareCode() == null) {
-        diagram.setShareCode(generateUniqueCode());
-        diagramRepository.save(diagram);
-    }
-    return new ShareResponse(diagram.getShareCode());
-}
-
-// Keeps generating until it lands on one nobody's using yet — with a
-// 6-character alphanumeric code, collisions are rare, but "rare" isn't
-// "impossible," so we actually check rather than assume.
-private String generateUniqueCode() {
-    String chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I — easy to misread out loud
-    String code;
-    do {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < 6; i++) {
-            sb.append(chars.charAt((int) (Math.random() * chars.length())));
+    public ShareResponse enableSharing(Long id, String username) {
+        Diagram diagram = findOwnerOrThrow(id, username);
+        if (diagram.getShareCode() == null) {
+            diagram.setShareCode(generateUniqueCode());
+            diagramRepository.save(diagram);
         }
-        code = sb.toString();
-    } while (diagramRepository.existsByShareCode(code));
-    return code;
-}
-
-// Called when someone submits a code. Validates it, then records THIS
-// user as a permanent collaborator on that diagram — this is the actual
-// access grant, not just a one-time bypass.
-public Long joinByCode(String code, String username) {
-    Diagram diagram = diagramRepository.findByShareCode(code)
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invalid or expired code"));
-    Long userId = resolveUserId(username);
-
-    // Owner joining their own code, or an existing collaborator rejoining,
-    // is a harmless no-op — don't create duplicate rows.
-    if (!diagram.getOwnerId().equals(userId) && !collaboratorRepository.existsByDiagramIdAndUserId(diagram.getId(), userId)) {
-        collaboratorRepository.save(new DiagramCollaborator(diagram.getId(), userId));
+        return new ShareResponse(diagram.getShareCode());
     }
-    return diagram.getId();
-}
 
-    // public DiagramService(DiagramRepository diagramRepository, UserRepository userRepository, ObjectMapper objectMapper) {
-    //     this.diagramRepository = diagramRepository;
-    //     this.userRepository = userRepository;
-    //     this.objectMapper = objectMapper;
-    // }
+    private String generateUniqueCode() {
+        String chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        String code;
+        do {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 8; i++) {
+                sb.append(chars.charAt(RANDOM.nextInt(chars.length())));
+            }
+            code = sb.toString();
+        } while (diagramRepository.existsByShareCode(code));
+        return code;
+    }
+
+    public Long joinByCode(String code, String username) {
+        joinRateLimiter.check(username);
+        Diagram diagram = diagramRepository.findByShareCode(code)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invalid code"));
+        Long userId = resolveUserId(username);
+        if (!diagram.getOwnerId().equals(userId) && !collaboratorRepository.existsByDiagramIdAndUserId(diagram.getId(), userId)) {
+            collaboratorRepository.save(new DiagramCollaborator(diagram.getId(), userId));
+        }
+        return diagram.getId();
+    }
+
+    @Transactional
+    public void disableSharing(Long id, String username) {
+        Diagram diagram = findOwnerOrThrow(id, username);
+        diagram.setShareCode(null);
+        diagramRepository.save(diagram);
+        collaboratorRepository.deleteByDiagramId(id);
+    }
 
     // The JwtAuthenticationFilter only put a *username* into Spring
     // Security's context (see CustomUserDetailsService) — we look up the
@@ -97,10 +95,16 @@ public Long joinByCode(String code, String username) {
     }
 
     public List<DiagramSummary> listForUser(String username) {
-        Long ownerId = resolveUserId(username);
-        return diagramRepository.findByOwnerId(ownerId).stream()
-                .map(d -> new DiagramSummary(d.getId(), d.getName(), d.getUpdatedAt()))
-                .toList();
+        Long userId = resolveUserId(username);
+        List<DiagramSummary> result = new ArrayList<>();
+        diagramRepository.findByOwnerId(userId).forEach(d ->
+                result.add(new DiagramSummary(d.getId(), d.getName(), d.getUpdatedAt(), false)));
+        List<Long> sharedIds = collaboratorRepository.findByUserId(userId).stream()
+                .map(DiagramCollaborator::getDiagramId).toList();
+        diagramRepository.findAllById(sharedIds).forEach(d ->
+                result.add(new DiagramSummary(d.getId(), d.getName(), d.getUpdatedAt(), true)));
+        result.sort(Comparator.comparing(DiagramSummary::getUpdatedAt).reversed());
+        return result;
     }
 
     public DiagramResponse get(Long id, String username) {
@@ -122,46 +126,58 @@ public Long joinByCode(String code, String username) {
 
     public DiagramResponse update(Long id, DiagramRequest request, String username) {
         Diagram diagram = findOwnedOrThrow(id, username);
+        if (request.getBaseVersion() != null && !request.getBaseVersion().equals(diagram.getVersion())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This diagram was changed by someone else. Reload to get the latest version.");
+        }
         diagram.setName(request.getName());
         diagram.setNodesJson(writeJson(request.getNodes()));
         diagram.setEdgesJson(writeJson(request.getEdges()));
         diagram.setUpdatedAt(Instant.now());
-        diagramRepository.save(diagram);
+        try {
+            diagram = diagramRepository.saveAndFlush(diagram);
+        } catch (ObjectOptimisticLockingFailureException exception) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This diagram was changed by someone else. Reload to get the latest version.");
+        }
         return toResponse(diagram);
     }
 
     public void delete(Long id, String username) {
-        Diagram diagram = findOwnedOrThrow(id, username);
+        Diagram diagram = findOwnerOrThrow(id, username);
         diagramRepository.delete(diagram);
     }
 
-    // Shared by get/update/delete: loads the diagram only if it exists AND
-    // belongs to the requesting user. This is the check that stops one
-    // user from reading or editing another user's diagrams just by
-    // guessing an id in the URL.
-    // Renamed in spirit (still called findOwnedOrThrow to avoid renaming it
-    // everywhere else in this file) but now checks TWO things: is this user
-    // the owner, OR are they a recorded collaborator on this diagram? Either
-    // one grants access. Guessing a random diagram ID with no invite still
-    // fails — this is the check that closes the security gap discussed above.
     private Diagram findOwnedOrThrow(Long id, String username) {
         Long userId = resolveUserId(username);
-    Diagram diagram = diagramRepository.findById(id)
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Diagram not found"));
-
-    boolean isOwner = diagram.getOwnerId().equals(userId);
-    boolean isCollaborator = collaboratorRepository.existsByDiagramIdAndUserId(id, userId);
-
-    if (!isOwner && !isCollaborator) {
-        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Diagram not found");
-    }
-    return diagram;
+        Diagram diagram = diagramRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Diagram not found"));
+        boolean isOwner = diagram.getOwnerId().equals(userId);
+        boolean isCollaborator = collaboratorRepository.existsByDiagramIdAndUserId(id, userId);
+        if (!isOwner && !isCollaborator) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Diagram not found");
+        }
+        return diagram;
     }
 
     // Used by DiagramReviewService — same ownership check as get()/update()/delete(),
     // just returns the raw entity instead of a DTO.
     public Diagram getOwnedEntity(Long id, String username) {
         return findOwnedOrThrow(id, username);
+    }
+
+    public boolean canAccess(Long diagramId, String username) {
+        Long userId = resolveUserId(username);
+        return diagramRepository.findById(diagramId)
+                .map(d -> d.getOwnerId().equals(userId)
+                        || collaboratorRepository.existsByDiagramIdAndUserId(diagramId, userId))
+                .orElse(false);
+    }
+
+    private Diagram findOwnerOrThrow(Long id, String username) {
+        Long userId = resolveUserId(username);
+        return diagramRepository.findByIdAndOwnerId(id, userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Diagram not found"));
     }
 
     private String writeJson(JsonNode node) {
@@ -183,15 +199,15 @@ public Long joinByCode(String code, String username) {
     private DiagramResponse toResponse(Diagram d) {
         return new DiagramResponse(
                 d.getId(), d.getName(), readJson(d.getNodesJson()), readJson(d.getEdgesJson()),
-                d.getCreatedAt(), d.getUpdatedAt()
+                d.getCreatedAt(), d.getUpdatedAt(), d.getVersion()
         );
     }
 
     public DiagramSummary rename(Long id, String newName, String username) {
-    Diagram diagram = findOwnedOrThrow(id, username);
-    diagram.setName(newName);
-    diagram.setUpdatedAt(Instant.now());
-    diagramRepository.save(diagram);
-    return new DiagramSummary(diagram.getId(), diagram.getName(), diagram.getUpdatedAt());
-}
+        Diagram diagram = findOwnerOrThrow(id, username);
+        diagram.setName(newName);
+        diagram.setUpdatedAt(Instant.now());
+        diagramRepository.save(diagram);
+        return new DiagramSummary(diagram.getId(), diagram.getName(), diagram.getUpdatedAt());
+    }
 }

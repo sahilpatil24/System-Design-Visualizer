@@ -28,17 +28,6 @@ public class Diagram {
     @Column(nullable = false)
     private Long ownerId;
 
-    // @Lob marks these as "large object" columns — Postgres will store
-    // them as TEXT rather than a small fixed-size VARCHAR, since a
-    // diagram's JSON can get long as it grows.
-    // @Lob
-    // @Column(nullable = false)
-    // private String nodesJson;
-
-    // @Lob
-    // @Column(nullable = false)
-    // private String edgesJson;
-
     @Column(nullable = false, columnDefinition = "TEXT")
     private String nodesJson;
 
@@ -51,8 +40,6 @@ public class Diagram {
     @Column(nullable = false)
     private Instant updatedAt = Instant.now();
 
-    // add this field, alongside the existing ones:
-
     // Null = sharing has never been turned on for this diagram. Once the
     // owner generates a code, this holds it — a short, random, unique string
     // someone types in to request access. It's intentionally NOT the same
@@ -62,6 +49,12 @@ public class Diagram {
 
     public String getShareCode() { return shareCode; }
     public void setShareCode(String shareCode) { this.shareCode = shareCode; }
+
+    @Version
+    @Column(nullable = false, columnDefinition = "bigint default 0")
+    private Long version = 0L;
+
+    public Long getVersion() { return version; }
 
     public Diagram() {
     }

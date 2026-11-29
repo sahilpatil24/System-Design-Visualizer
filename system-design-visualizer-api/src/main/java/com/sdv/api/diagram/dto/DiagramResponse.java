@@ -11,14 +11,16 @@ public class DiagramResponse {
     private JsonNode edges;
     private Instant createdAt;
     private Instant updatedAt;
+    private Long version;
 
-    public DiagramResponse(Long id, String name, JsonNode nodes, JsonNode edges, Instant createdAt, Instant updatedAt) {
+    public DiagramResponse(Long id, String name, JsonNode nodes, JsonNode edges, Instant createdAt, Instant updatedAt, Long version) {
         this.id = id;
         this.name = name;
         this.nodes = nodes;
         this.edges = edges;
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
+        this.version = version;
     }
 
     public Long getId() {
@@ -44,4 +46,6 @@ public class DiagramResponse {
     public Instant getUpdatedAt() {
         return updatedAt;
     }
+
+    public Long getVersion() { return version; }
 }

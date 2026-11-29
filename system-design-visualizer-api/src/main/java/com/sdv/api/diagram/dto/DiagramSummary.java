@@ -10,11 +10,17 @@ public class DiagramSummary {
     private Long id;
     private String name;
     private Instant updatedAt;
+    private boolean shared;
 
     public DiagramSummary(Long id, String name, Instant updatedAt) {
+        this(id, name, updatedAt, false);
+    }
+
+    public DiagramSummary(Long id, String name, Instant updatedAt, boolean shared) {
         this.id = id;
         this.name = name;
         this.updatedAt = updatedAt;
+        this.shared = shared;
     }
 
     public Long getId() {
@@ -28,4 +34,6 @@ public class DiagramSummary {
     public Instant getUpdatedAt() {
         return updatedAt;
     }
+
+    public boolean isShared() { return shared; }
 }

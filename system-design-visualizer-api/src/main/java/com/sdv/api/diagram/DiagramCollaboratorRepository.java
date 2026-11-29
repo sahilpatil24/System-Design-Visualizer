@@ -11,4 +11,8 @@ public interface DiagramCollaboratorRepository extends JpaRepository<DiagramColl
     // diagram's live WebSocket topic — not needed yet, but the query is
     // cheap to add now while we're already in this file.
     List<DiagramCollaborator> findByDiagramId(Long diagramId);
+
+    List<DiagramCollaborator> findByUserId(Long userId);
+
+    void deleteByDiagramId(Long diagramId);
 }

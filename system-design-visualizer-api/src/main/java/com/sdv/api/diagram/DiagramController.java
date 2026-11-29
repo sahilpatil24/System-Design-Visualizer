@@ -11,7 +11,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
-//for sharing the diagrams -- real time collaboration
 import com.sdv.api.diagram.dto.ShareResponse;
 import com.sdv.api.diagram.dto.JoinRequest;
 
@@ -28,19 +27,13 @@ import java.util.List;
 public class DiagramController {
 
     private final DiagramService diagramService;
-    // 1. Add to the constructor parameters and field:
     private final DiagramReviewService diagramReviewService;
-
-    // public DiagramController(DiagramService diagramService) {
-    //     this.diagramService = diagramService;
-    // }
 
     public DiagramController(DiagramService diagramService, DiagramReviewService diagramReviewService) {
         this.diagramService = diagramService;
         this.diagramReviewService = diagramReviewService;
     }
 
-    // 2. Add this new endpoint anywhere in the class:
     @PostMapping("/{id}/review")
     public ReviewResponse review(@PathVariable Long id, Authentication authentication) {
         return diagramReviewService.review(id, authentication.getName());
@@ -56,6 +49,12 @@ public class DiagramController {
     public java.util.Map<String, Long> join(@Valid @RequestBody JoinRequest request, Authentication authentication) {
         Long diagramId = diagramService.joinByCode(request.getCode(), authentication.getName());
         return java.util.Map.of("diagramId", diagramId);
+    }
+
+    @DeleteMapping("/{id}/share")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void disableSharing(@PathVariable Long id, Authentication authentication) {
+        diagramService.disableSharing(id, authentication.getName());
     }
 
     // GET /api/diagrams — list the current user's saved diagrams (summary only)
