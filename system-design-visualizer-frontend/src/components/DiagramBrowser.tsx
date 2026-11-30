@@ -78,11 +78,11 @@ export default function DiagramBrowser({ onSelect, onClose, onDiagramRenamed, on
               ) : (
                 <>
                   <button onClick={() => onSelect(d.id)} style={{ flex: 1, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-                    <div style={{ fontSize: 13, fontWeight: 500, color: '#2C2C2A' }}>{d.name}</div>
+                    <div style={{ fontSize: 13, fontWeight: 500, color: '#2C2C2A' }}>{d.name}{d.shared && <span style={{ marginLeft: 7, fontSize: 10, color: '#185FA5' }}>shared</span>}</div>
                     <div style={{ fontSize: 11, color: '#888780', marginTop: 2 }}>Updated {new Date(d.updatedAt).toLocaleString()}</div>
                   </button>
-                  <button onClick={() => startEdit(d)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#888780', display: 'flex' }}><Pencil size={13} /></button>
-                  <button onClick={() => handleDelete(d.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#993C1D', display: 'flex' }}><Trash2 size={13} /></button>
+                  {!d.shared && <button onClick={() => startEdit(d)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#888780', display: 'flex' }}><Pencil size={13} /></button>}
+                  {!d.shared && <button onClick={() => handleDelete(d.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#993C1D', display: 'flex' }}><Trash2 size={13} /></button>}
                 </>
               )}
             </div>

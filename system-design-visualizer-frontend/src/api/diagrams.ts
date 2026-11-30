@@ -12,6 +12,7 @@ export interface DiagramSummary {
   id: number;
   name: string;
   updatedAt: string;
+  shared?: boolean;
 }
 
 export interface DiagramPayload {
@@ -21,6 +22,7 @@ export interface DiagramPayload {
   edges: Edge[];
   createdAt: string;
   updatedAt: string;
+  version: number;
 }
 
 export interface ReviewResponse {
@@ -36,6 +38,10 @@ export interface ShareResponse {
 
 export function enableSharing(id: number, token: string): Promise<ShareResponse> {
   return apiFetch<ShareResponse>(`/api/diagrams/${id}/share`, { method: 'POST' }, token);
+}
+
+export function disableSharing(id: number, token: string): Promise<void> {
+  return apiFetch<void>(`/api/diagrams/${id}/share`, { method: 'DELETE' }, token);
 }
 
 export function joinByCode(code: string, token: string): Promise<{ diagramId: number }> {
@@ -83,11 +89,12 @@ export function updateDiagram(
   name: string,
   nodes: Node<DiagramNodeData>[],
   edges: Edge[],
-  token: string
+  token: string,
+  baseVersion?: number
 ): Promise<DiagramPayload> {
   return apiFetch<DiagramPayload>(
     `/api/diagrams/${id}`,
-    { method: 'PUT', body: JSON.stringify({ name, nodes, edges }) },
+    { method: 'PUT', body: JSON.stringify({ name, nodes, edges, baseVersion }) },
     token
   );
 }

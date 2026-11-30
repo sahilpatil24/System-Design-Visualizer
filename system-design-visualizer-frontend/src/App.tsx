@@ -9,9 +9,7 @@
 // the real canvas app (<CanvasApp />) once there is one.
 
 
-// import { useCallback, useRef, useState } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-// ...
 import { BrowserRouter, Routes, Route, useParams, useNavigate } from 'react-router-dom';
 import ReactFlow, {
   ReactFlowProvider,
@@ -20,6 +18,7 @@ import ReactFlow, {
   MiniMap,
   addEdge,
   applyNodeChanges,
+  applyEdgeChanges,
   useNodesState,
   useEdgesState,
   type Connection,
@@ -30,20 +29,17 @@ import ReactFlow, {
 import 'reactflow/dist/style.css';
 
 
-//real time collaboration
-// add imports:
 import ShareModal from './components/ShareModal';
 import JoinByCodeModal from './components/JoinByCodeModal';
 import JoinPage from './components/JoinPage';
 
-//MIT
 import {
   connectCollaboration,
   subscribeToDiagram,
   sendDiagramChange,
   disconnectCollaboration,
 } from './collaboration/collaborationClient';
-import type { NodeChange } from 'reactflow';
+import type { NodeChange, EdgeChange } from 'reactflow';
 
 
 import ComponentPalette from './components/ComponentPalette';
@@ -60,9 +56,6 @@ import { createDiagram, getDiagram, updateDiagram } from './api/diagrams';
 import { exportAsPng, exportAsSvg } from './utils/export';
 import { useAuth, AuthProvider } from './context/AuthContext';
 
-// add to imports:
-// import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-// import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import ProfilePage from './components/ProfilePage';
 import ReviewPanel from './components/ReviewPanel';
 import { reviewDiagram, type ReviewResponse } from './api/diagrams';
@@ -71,12 +64,10 @@ import type { StompSubscription } from '@stomp/stompjs';
 
 const nodeTypes = { diagramNode: DiagramNode };
 
-let idCounter = 1;
-const nextId = () => `node-${idCounter++}`;
+const nextId = () => `node-${crypto.randomUUID()}`;
 
 function CanvasApp() {
   const { token, username, logout } = useAuth();
-  //validating App.tsx
   const { id: diagramIdParam } = useParams<{ id: string }>();
   const navigate = useNavigate();
 
@@ -93,6 +84,7 @@ function CanvasApp() {
   // null = this diagram hasn't been saved to the backend yet, so Save
   // should create a new one. Once it has an id, Save updates that same one.
   const [currentDiagramId, setCurrentDiagramId] = useState<number | null>(null);
+  const [currentVersion, setCurrentVersion] = useState<number | undefined>(undefined);
   const [saveStatus, setSaveStatus] = useState('Not saved yet');
   const [showTemplates, setShowTemplates] = useState(false);
   const [showDiagrams, setShowDiagrams] = useState(false);
@@ -110,7 +102,7 @@ function CanvasApp() {
     [nodes]
   );
 
-  //Mit
+  const lastDragSent = useRef(0);
   
   useEffect(() => {
   if (!diagramIdParam || !token || !username) {
@@ -149,29 +141,20 @@ function CanvasApp() {
             event
           );
 
-          // Only handle node changes here
-          if (event.type !== 'NODE_CHANGE') {
-            return;
-          }
-
-          // Don't apply our own changes again
           if (event.username === username) {
             return;
           }
-
-          const changes = event.payload as NodeChange[];
-
-          console.log(
-            '🔄 Applying remote node changes:',
-            changes
-          );
-
-          setNodes((currentNodes) =>
-            applyNodeChanges(
-              changes,
-              currentNodes
-            )
-          );
+          if (event.type === 'NODE_CHANGE') {
+            const changes = event.payload as NodeChange[];
+            setNodes((current) => applyNodeChanges(
+              changes.filter((change) => change.type !== 'add' || !current.some((node) => node.id === change.item.id)), current));
+          } else if (event.type === 'EDGE_CHANGE') {
+            const changes = event.payload as EdgeChange[];
+            setEdges((current) => applyEdgeChanges(
+              changes.filter((change) => change.type !== 'add' || !current.some((edge) => edge.id === change.item.id)), current));
+          } else if (event.type === 'RELOAD') {
+            loadDiagram(diagramId);
+          }
 
         } catch (error) {
           console.error(
@@ -203,6 +186,7 @@ function CanvasApp() {
   token,
   username,
   setNodes,
+  setEdges,
 ]);
 
 
@@ -219,22 +203,23 @@ function CanvasApp() {
 
     const diagramId = Number(diagramIdParam);
 
-    sendDiagramChange(
-      diagramId,
-      username,
-      'NODE_CHANGE',
-      changes
-    );
+    const syncable = changes.filter((change) =>
+      change.type === 'position' || change.type === 'remove' || change.type === 'add');
+    if (syncable.length === 0) return;
+    const dragging = syncable.every((change) => change.type === 'position' && change.dragging);
+    const now = Date.now();
+    if (dragging && now - lastDragSent.current < 50) return;
+    lastDragSent.current = now;
+    sendDiagramChange(diagramId, username, 'NODE_CHANGE', syncable);
   },
   [
     onNodesChange,
     diagramIdParam,
     username,
+    lastDragSent,
   ]
-  //  [currentDiagramId, username, setNodes]
 );
 
-//Mit End
 
   // Called continuously by react-flow while the user is dragging a
   // connection line, before they release the mouse. Returning false shows
@@ -278,14 +263,29 @@ function CanvasApp() {
     }
 
     // Only valid connections reach here
-    setEdges((eds) => addEdge(connection, eds));
+    const newEdge: Edge = {
+      id: `e-${crypto.randomUUID()}`,
+      source: connection.source!,
+      target: connection.target!,
+      sourceHandle: connection.sourceHandle,
+      targetHandle: connection.targetHandle,
+    };
+    setEdges((eds) => addEdge(newEdge, eds));
+    if (diagramIdParam && username) {
+      sendDiagramChange(Number(diagramIdParam), username, 'EDGE_CHANGE', [{ type: 'add', item: newEdge }]);
+    }
   },
-  [getNodeComponentType, setEdges]
+  [getNodeComponentType, setEdges, diagramIdParam, username]
 );
 
-  // add inside CanvasApp, alongside your other useState calls:
+  const handleEdgesChange = useCallback((changes: EdgeChange[]) => {
+    onEdgesChange(changes);
+    if (!diagramIdParam || !username) return;
+    const syncable = changes.filter((change) => change.type === 'remove' || change.type === 'add');
+    if (syncable.length) sendDiagramChange(Number(diagramIdParam), username, 'EDGE_CHANGE', syncable);
+  }, [onEdgesChange, diagramIdParam, username]);
+
 const [showReview, setShowReview] = useState(false);
-// add state, alongside showReview etc:
 const [showShare, setShowShare] = useState(false);
 const [showJoin, setShowJoin] = useState(false);
 
@@ -322,8 +322,11 @@ const [reviewError, setReviewError] = useState<string | null>(null);
         data: { label: def.label, componentType: type },
       };
       setNodes((nds) => nds.concat(newNode));
+      if (diagramIdParam && username) {
+        sendDiagramChange(Number(diagramIdParam), username, 'NODE_CHANGE', [{ type: 'add', item: newNode }]);
+      }
     },
-    [flowInstance, setNodes]
+    [flowInstance, setNodes, diagramIdParam, username]
   );
 
   // --- Toolbar actions --------------------------------------------------
@@ -334,6 +337,7 @@ const [reviewError, setReviewError] = useState<string | null>(null);
     setEdges([]);
     setDiagramName('Untitled diagram');
     setCurrentDiagramId(null);
+    setCurrentVersion(undefined);
     setSaveStatus('Not saved yet');
     navigate('/');
   };
@@ -346,12 +350,13 @@ const [reviewError, setReviewError] = useState<string | null>(null);
     setSaveStatus('Saving…');
     try {
       if (currentDiagramId === null) {
-        //validating App.tsx
         const created = await createDiagram(diagramName, nodes, edges, token);
         setCurrentDiagramId(created.id);
+        setCurrentVersion(created.version);
         navigate(`/diagram/${created.id}`, { replace: true });
       } else {
-        await updateDiagram(currentDiagramId, diagramName, nodes, edges, token);
+        const updated = await updateDiagram(currentDiagramId, diagramName, nodes, edges, token, currentVersion);
+        setCurrentVersion(updated.version);
       }
       setSaveStatus('Saved just now');
     } catch (err) {
@@ -360,7 +365,6 @@ const [reviewError, setReviewError] = useState<string | null>(null);
   };
 
 
-// add this handler, near handleSave:
 const handleReview = async () => {
   if (!token) return;
   if (currentDiagramId === null) {
@@ -402,6 +406,7 @@ const handleReview = async () => {
     setEdges(newEdges);
     setDiagramName(template.name);
     setCurrentDiagramId(null); // a template is a starting point, not a saved diagram yet
+    setCurrentVersion(undefined);
     setSaveStatus('Not saved yet');
     setShowTemplates(false);
     navigate('/');
@@ -416,9 +421,20 @@ const loadDiagram = async (id: number) => {
     setEdges(diagram.edges);
     setDiagramName(diagram.name);
     setCurrentDiagramId(diagram.id);
+    setCurrentVersion(diagram.version);
     setSaveStatus(`Loaded (saved ${new Date(diagram.updatedAt).toLocaleString()})`);
   } catch (err) {
     setSaveStatus(err instanceof Error ? err.message : 'Failed to load diagram');
+  }
+};
+
+const refreshDiagramVersion = async (id: number) => {
+  if (!token) return;
+  try {
+    const diagram = await getDiagram(id, token);
+    setCurrentVersion(diagram.version);
+  } catch {
+    // The next save will report any version conflict directly.
   }
 };
 
@@ -483,7 +499,7 @@ const handleSelectDiagram = (id: number) => {
             nodes={nodes}
             edges={edges}
             onNodesChange={handleNodesChange}
-            onEdgesChange={onEdgesChange}
+            onEdgesChange={handleEdgesChange}
             onConnect={onConnect}
             // isValidConnection={isValidConnection}
             onInit={setFlowInstance}
@@ -496,9 +512,8 @@ const handleSelectDiagram = (id: number) => {
           </ReactFlow>
         </div>
 
-        {/* // render near the other modals, inside the canvas area's wrapper div: */}
 {showShare && currentDiagramId !== null && (
-  <ShareModal diagramId={currentDiagramId} onClose={() => setShowShare(false)} />
+  <ShareModal diagramId={currentDiagramId} onClose={() => { setShowShare(false); void refreshDiagramVersion(currentDiagramId); }} />
 )}
 {showJoin && <JoinByCodeModal onClose={() => setShowJoin(false)} />}
 
@@ -511,6 +526,7 @@ const handleSelectDiagram = (id: number) => {
   onClose={() => setShowDiagrams(false)}
   onDiagramRenamed={(id, newName) => {
     if (id === currentDiagramId) setDiagramName(newName);
+    void refreshDiagramVersion(id);
   }}
   onDiagramDeleted={(id) => {
     if (id === currentDiagramId) {
@@ -550,7 +566,6 @@ function AuthGate() {
       <Route path="/" element={<ReactFlowProvider><CanvasApp /></ReactFlowProvider>} />
       <Route path="/diagram/:id" element={<ReactFlowProvider><CanvasApp /></ReactFlowProvider>} />
       <Route path="/profile" element={<ProfilePage />} />
-      {/* // add the route in AuthGate: */}
     <Route path="/join" element={<JoinPage />} />
     </Routes>
   );

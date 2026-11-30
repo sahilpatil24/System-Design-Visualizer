@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react';
 import { Copy, Check, Link2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { enableSharing } from '../api/diagrams';
+import { disableSharing, enableSharing } from '../api/diagrams';
 
 interface Props {
   diagramId: number;
@@ -20,6 +20,7 @@ export default function ShareModal({ diagramId, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!token) return;
@@ -37,6 +38,19 @@ export default function ShareModal({ diagramId, onClose }: Props) {
     await navigator.clipboard.writeText(text);
     setFlag(true);
     setTimeout(() => setFlag(false), 1500);
+  };
+
+  const stopSharing = async () => {
+    if (!token) return;
+    setBusy(true);
+    try {
+      await disableSharing(diagramId, token);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to stop sharing');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -80,6 +94,9 @@ export default function ShareModal({ diagramId, onClose }: Props) {
             <p style={{ fontSize: 11, color: '#B4B2A9', margin: 0 }}>
               Anyone with the code or link can open and edit this diagram once they're logged in.
             </p>
+            <button onClick={stopSharing} disabled={busy} style={{ alignSelf: 'flex-start', border: '1px solid #D3D1C7', borderRadius: 7, padding: '7px 10px', background: '#fff', color: '#993C1D', cursor: 'pointer' }}>
+              {busy ? 'Stopping…' : 'Stop sharing'}
+            </button>
           </div>
         )}
       </div>
