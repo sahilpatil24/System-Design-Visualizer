@@ -43,7 +43,10 @@ public class DiagramReviewService {
         String rawJson = groqClient.chat(SYSTEM_PROMPT, description);
 
         try {
-            return objectMapper.readValue(rawJson, ReviewResponse.class);
+            String cleaned = rawJson.trim()
+                    .replaceFirst("^```(?:json)?\\s*", "")
+                    .replaceFirst("\\s*```$", "");
+            return objectMapper.readValue(cleaned, ReviewResponse.class);
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Model returned invalid JSON");
         }
@@ -60,8 +63,9 @@ public class DiagramReviewService {
             for (JsonNode node : nodes) {
                 String id = node.get("id").asText();
                 String label = node.at("/data/label").asText(id);
+                String type = node.at("/data/componentType").asText("unknown");
                 labelById.put(id, label);
-                componentNames.add(label);
+                componentNames.add(label + " [" + type + "]");
             }
 
             List<String> connections = new ArrayList<>();

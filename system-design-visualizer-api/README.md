@@ -18,8 +18,11 @@ AI diagram review endpoint backed by Groq.
 ## Setup
 
 1. Install and start PostgreSQL locally, create a database named `sdv`, and
-   set `SPRING_DATASOURCE_USERNAME` / `SPRING_DATASOURCE_PASSWORD` if your
-   local credentials differ from the defaults in `application.properties`.
+   set `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`,
+   `SPRING_DATASOURCE_PASSWORD`, and a long random `JWT_SECRET`. For local
+   development, put your local values in the ignored
+   `application-local.properties` file and start with
+   `mvn spring-boot:run -Dspring-boot.run.profiles=local`.
 2. Make sure `GROQ_API_KEY` is set in your environment (see the project's
    Spring Boot learning guide for how to set this on Windows)
 3. From this folder:
@@ -88,6 +91,10 @@ src/main/java/com/sdv/api/
 | GET / POST / PUT / DELETE | `/api/diagrams/{id}` | Yes | Read / create / update / delete a diagram |
 | PATCH | `/api/diagrams/{id}/name` | Yes | Rename a diagram |
 | POST | `/api/diagrams/{id}/review` | Yes | AI review of a diagram (via Groq) |
+| POST | `/api/diagrams/{id}/share` | Yes (owner) | Generate a share code |
+| DELETE | `/api/diagrams/{id}/share` | Yes (owner) | Revoke sharing and remove collaborators |
+| POST | `/api/diagrams/join` | Yes | Join a diagram with a share code |
+| WS | `/ws` (STOMP) | JWT on CONNECT | Live sync: `/app/diagram/{id}/change` → `/topic/diagram/{id}` |
 
 All authenticated endpoints need `Authorization: Bearer <token>`.
 
@@ -95,20 +102,22 @@ All authenticated endpoints need `Authorization: Bearer <token>`.
 
 - **JWT is stateless** — no server-side session, so the app can scale
   horizontally without a shared session store.
+- **Secrets come from the environment** — `JWT_SECRET` and
+  `SPRING_DATASOURCE_PASSWORD` are required. Set `APP_ALLOWED_ORIGINS` to a
+  comma-separated list when deploying the frontend.
 - **CORS allows explicit origins and methods only** — both the allowed
   origin list and the allowed HTTP method list (`GET, POST, PUT, PATCH,
   DELETE, OPTIONS`) had to be extended by hand as new endpoints were
   added; a request using a method not on that list is silently blocked by
   the browser before it reaches any controller.
-- **Ownership checks are centralized** — every diagram read/write goes
-  through one method that confirms the requesting user actually owns (or,
-  once collaboration lands, has been granted access to) that diagram.
+- **Diagram access is checked centrally** — owners and recorded collaborators
+  can read and edit; destructive and sharing actions remain owner-only.
 - **AI review never runs on the frontend** — the Groq API key lives only
   on the backend; the frontend calls our own `/review` endpoint, which
   calls Groq server-to-server.
 
-## In progress
+## Real-time collaboration
 
-Real-time collaboration (see the project roadmap) — a diagram sharing
-model (owner + collaborators, joinable via a short code) is being added
-as the first step, ahead of the WebSocket/live-sync layer.
+Diagrams are shared with a short code. Collaborators get a persistent grant
+(`DiagramCollaborator`). Live edits travel over STOMP; every subscribe/send is
+authorized against the diagram's owner/collaborator list.
