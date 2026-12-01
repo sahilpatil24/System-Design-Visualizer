@@ -13,6 +13,24 @@ export interface DiagramSummary {
   name: string;
   updatedAt: string;
   shared?: boolean;
+  isPublic?: boolean;
+  isOwner?: boolean;
+  previewNodes?: DiagramPreviewNode[];
+  previewEdges?: DiagramPreviewEdge[];
+}
+
+export interface DiagramPreviewNode {
+  id: string;
+  label: string;
+  componentType: string;
+  x: number;
+  y: number;
+}
+
+export interface DiagramPreviewEdge {
+  source: string;
+  target: string;
+  label: string;
 }
 
 export interface DiagramPayload {
@@ -23,6 +41,17 @@ export interface DiagramPayload {
   createdAt: string;
   updatedAt: string;
   version: number;
+  isPublic: boolean;
+  isOwner: boolean;
+}
+
+export interface DiagramVersion {
+  version: number;
+  savedAt: string;
+  name: string;
+  nodes: Node<DiagramNodeData>[];
+  edges: Edge[];
+  current: boolean;
 }
 
 export interface ReviewResponse {
@@ -42,6 +71,29 @@ export function enableSharing(id: number, token: string): Promise<ShareResponse>
 
 export function disableSharing(id: number, token: string): Promise<void> {
   return apiFetch<void>(`/api/diagrams/${id}/share`, { method: 'DELETE' }, token);
+}
+
+export function setDiagramVisibility(id: number, isPublic: boolean, token: string): Promise<DiagramPayload> {
+  return apiFetch<DiagramPayload>(`/api/diagrams/${id}/visibility`, {
+    method: 'PATCH',
+    body: JSON.stringify({ isPublic }),
+  }, token);
+}
+
+export function listPublicDiagrams(query: string): Promise<DiagramSummary[]> {
+  return apiFetch<DiagramSummary[]>(`/api/public/diagrams?q=${encodeURIComponent(query)}`);
+}
+
+export function getPublicDiagram(id: number): Promise<DiagramPayload> {
+  return apiFetch<DiagramPayload>(`/api/public/diagrams/${id}`);
+}
+
+export function getDiagramVersions(id: number, token: string): Promise<DiagramVersion[]> {
+  return apiFetch<DiagramVersion[]>(`/api/diagrams/${id}/versions`, { method: 'GET' }, token);
+}
+
+export function restoreDiagramVersion(id: number, version: number, token: string): Promise<DiagramPayload> {
+  return apiFetch<DiagramPayload>(`/api/diagrams/${id}/versions/${version}/restore`, { method: 'POST' }, token);
 }
 
 export function joinByCode(code: string, token: string): Promise<{ diagramId: number }> {

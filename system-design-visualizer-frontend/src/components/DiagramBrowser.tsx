@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { Pencil, Trash2, Check, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Pencil, Trash2, Check, X, Search, Globe2, LockKeyhole, Users } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { listDiagrams, deleteDiagram, renameDiagram, type DiagramSummary } from '../api/diagrams';
+import DiagramThumbnail from './DiagramThumbnail';
 
 interface Props {
   onSelect: (id: number) => void;
@@ -17,6 +18,12 @@ export default function DiagramBrowser({ onSelect, onClose, onDiagramRenamed, on
   const [error, setError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editValue, setEditValue] = useState('');
+  const [query, setQuery] = useState('');
+
+  const filteredDiagrams = useMemo(() => {
+    const normalized = query.trim().toLowerCase();
+    return diagrams.filter((diagram) => diagram.name.toLowerCase().includes(normalized));
+  }, [diagrams, query]);
 
   useEffect(() => {
     if (!token) return;
@@ -33,37 +40,49 @@ export default function DiagramBrowser({ onSelect, onClose, onDiagramRenamed, on
 
   const saveEdit = async (id: number) => {
     if (!token || !editValue.trim()) return;
-    const updated = await renameDiagram(id, editValue.trim(), token);
-    setDiagrams((prev) => prev.map((d) => (d.id === id ? { ...d, name: updated.name, updatedAt: updated.updatedAt } : d)));
-    onDiagramRenamed?.(id, updated.name);
-    setEditingId(null);
+    try {
+      const updated = await renameDiagram(id, editValue.trim(), token);
+      setDiagrams((prev) => prev.map((d) => (d.id === id ? { ...d, ...updated } : d)));
+      onDiagramRenamed?.(id, updated.name);
+      setEditingId(null);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not rename the diagram');
+    }
   };
 
   const handleDelete = async (id: number) => {
     if (!token) return;
     if (!confirm("Delete this diagram? This can't be undone.")) return;
-    await deleteDiagram(id, token);
-    setDiagrams((prev) => prev.filter((d) => d.id !== id));
-    onDiagramDeleted?.(id);
+    try {
+      await deleteDiagram(id, token);
+      setDiagrams((prev) => prev.filter((d) => d.id !== id));
+      onDiagramDeleted?.(id);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not delete the diagram');
+    }
   };
 
   return (
     <div onClick={onClose} style={{ position: 'absolute', inset: 0, background: 'rgba(30,29,26,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 20 }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ background: '#fff', borderRadius: 12, padding: 20, width: 400, maxWidth: '90%', maxHeight: '70vh', overflowY: 'auto', boxShadow: '0 12px 40px rgba(0,0,0,0.18)' }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ background: '#fff', borderRadius: 16, padding: 20, width: 760, maxWidth: '94%', maxHeight: '82vh', overflowY: 'auto', boxShadow: '0 18px 54px rgba(0,0,0,0.2)', fontFamily: 'Inter, sans-serif' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-          <span style={{ fontSize: 15, fontWeight: 600, color: '#2C2C2A' }}>My diagrams</span>
+          <span style={{ fontSize: 16, fontWeight: 700, color: '#21344d' }}>My diagrams</span>
           <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 18, color: '#888780' }}>×</button>
         </div>
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 11px', marginBottom: 13, border: '1px solid #e1e7ee', borderRadius: 9, color: '#8391a4' }}><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter diagrams by name" style={{ width: '100%', border: 0, outline: 0, fontSize: 12.5 }} /></label>
 
         {loading && <p style={{ fontSize: 12.5, color: '#888780' }}>Loading…</p>}
         {error && <p style={{ fontSize: 12.5, color: '#993C1D' }}>{error}</p>}
         {!loading && !error && diagrams.length === 0 && (
           <p style={{ fontSize: 12.5, color: '#888780' }}>No saved diagrams yet — click Save on the canvas to create your first one.</p>
         )}
+        {!loading && !error && diagrams.length > 0 && filteredDiagrams.length === 0 && <p style={{ fontSize: 12.5, color: '#888780' }}>No diagrams match “{query}”.</p>}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {diagrams.map((d) => (
-            <div key={d.id} style={{ border: '1px solid #E5E4DE', borderRadius: 8, padding: '8px 10px', background: '#FAFAF8', display: 'flex', alignItems: 'center', gap: 8 }}>
+          {filteredDiagrams.map((d) => (
+            <div key={d.id} style={{ border: '1px solid #e3e9f0', borderRadius: 12, padding: 9, background: '#fff', display: 'flex', alignItems: 'center', gap: 12 }}>
+              <button onClick={() => onSelect(d.id)} aria-label={`Open ${d.name}`} style={{ flexShrink: 0, width: 160, border: 0, padding: 0, background: 'transparent', cursor: 'pointer' }}><DiagramThumbnail nodes={d.previewNodes} edges={d.previewEdges} height={76} /></button>
               {editingId === d.id ? (
                 <>
                   <input
@@ -78,11 +97,11 @@ export default function DiagramBrowser({ onSelect, onClose, onDiagramRenamed, on
               ) : (
                 <>
                   <button onClick={() => onSelect(d.id)} style={{ flex: 1, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-                    <div style={{ fontSize: 13, fontWeight: 500, color: '#2C2C2A' }}>{d.name}{d.shared && <span style={{ marginLeft: 7, fontSize: 10, color: '#185FA5' }}>shared</span>}</div>
-                    <div style={{ fontSize: 11, color: '#888780', marginTop: 2 }}>Updated {new Date(d.updatedAt).toLocaleString()}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: '#263850' }}>{d.name}{d.isPublic ? <Globe2 size={12} color="#18805b" /> : d.shared ? <Users size={12} color="#4d7297" /> : <LockKeyhole size={11} color="#94a3b8" />}</div>
+                    <div style={{ fontSize: 11, color: '#8793a4', marginTop: 4 }}>Updated {new Date(d.updatedAt).toLocaleString()}</div>
                   </button>
-                  {!d.shared && <button onClick={() => startEdit(d)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#888780', display: 'flex' }}><Pencil size={13} /></button>}
-                  {!d.shared && <button onClick={() => handleDelete(d.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#993C1D', display: 'flex' }}><Trash2 size={13} /></button>}
+                  {d.isOwner && <button onClick={() => startEdit(d)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#738197', display: 'flex' }}><Pencil size={13} /></button>}
+                  {d.isOwner && <button onClick={() => handleDelete(d.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#993C1D', display: 'flex' }}><Trash2 size={13} /></button>}
                 </>
               )}
             </div>
