@@ -37,6 +37,8 @@ import {
   connectCollaboration,
   subscribeToDiagram,
   sendDiagramChange,
+  sendCursorMove,
+  sendCursorLeave,
   disconnectCollaboration,
 } from './collaboration/collaborationClient';
 import type { NodeChange, EdgeChange } from 'reactflow';
@@ -66,6 +68,18 @@ const nodeTypes = { diagramNode: DiagramNode };
 
 const nextId = () => `node-${crypto.randomUUID()}`;
 
+interface RemoteCursor {
+  x: number;
+  y: number;
+  updatedAt: number;
+}
+
+function cursorColor(username: string): string {
+  let hash = 0;
+  for (const character of username) hash = (hash * 31 + character.charCodeAt(0)) | 0;
+  return `hsl(${Math.abs(hash) % 360} 68% 43%)`;
+}
+
 function CanvasApp() {
   const { token, username, logout } = useAuth();
   const { id: diagramIdParam } = useParams<{ id: string }>();
@@ -77,6 +91,7 @@ function CanvasApp() {
     { id: 'n2', type: 'diagramNode', position: { x: 320, y: 160 }, data: { label: 'Server', componentType: 'server' } },
   ]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge[]>([]);
+  const [remoteCursors, setRemoteCursors] = useState<Record<string, RemoteCursor>>({});
 
   
 
@@ -92,6 +107,7 @@ function CanvasApp() {
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [flowInstance, setFlowInstance] = useState<ReactFlowInstance | null>(null);
+  const [viewport, setViewport] = useState({ x: 0, y: 0, zoom: 1 });
 
   // Looks up the componentType (e.g. 'server', 'database') stored on a
   // node's data, given its react-flow node id. Both isValidConnection and
@@ -103,6 +119,43 @@ function CanvasApp() {
   );
 
   const lastDragSent = useRef(0);
+  const lastCursorSent = useRef(0);
+
+  const handleFlowInit = useCallback((instance: ReactFlowInstance) => {
+    setFlowInstance(instance);
+    setViewport(instance.toObject().viewport);
+  }, []);
+
+  const handleCursorMove = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (!diagramIdParam || !username || !flowInstance || !wrapperRef.current) return;
+    const now = Date.now();
+    if (now - lastCursorSent.current < 40) return;
+    lastCursorSent.current = now;
+
+    const position = flowInstance.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    sendCursorMove(Number(diagramIdParam), username, position.x, position.y);
+  }, [diagramIdParam, username, flowInstance]);
+
+  const handleCursorLeave = useCallback(() => {
+    if (diagramIdParam && username) {
+      sendCursorLeave(Number(diagramIdParam), username);
+    }
+    lastCursorSent.current = 0;
+  }, [diagramIdParam, username]);
+
+  useEffect(() => {
+    const expireInactiveCursors = () => {
+      const cutoff = Date.now() - 15_000;
+      setRemoteCursors((current) => {
+        const active = Object.fromEntries(
+          Object.entries(current).filter(([, cursor]) => cursor.updatedAt >= cutoff)
+        );
+        return Object.keys(active).length === Object.keys(current).length ? current : active;
+      });
+    };
+    const timer = window.setInterval(expireInactiveCursors, 5_000);
+    return () => window.clearInterval(timer);
+  }, []);
   
   useEffect(() => {
   if (!diagramIdParam || !token || !username) {
@@ -144,7 +197,23 @@ function CanvasApp() {
           if (event.username === username) {
             return;
           }
-          if (event.type === 'NODE_CHANGE') {
+          if (event.type === 'CURSOR_MOVE') {
+            const { x, y } = event.payload ?? {};
+            if (typeof event.username === 'string' && Number.isFinite(x) && Number.isFinite(y)) {
+              setRemoteCursors((current) => ({
+                ...current,
+                [event.username]: { x, y, updatedAt: Date.now() },
+              }));
+            }
+          } else if (event.type === 'CURSOR_LEAVE') {
+            if (typeof event.username === 'string') {
+              setRemoteCursors((current) => {
+                const next = { ...current };
+                delete next[event.username];
+                return next;
+              });
+            }
+          } else if (event.type === 'NODE_CHANGE') {
             const changes = event.payload as NodeChange[];
             setNodes((current) => applyNodeChanges(
               changes.filter((change) => change.type !== 'add' || !current.some((node) => node.id === change.item.id)), current));
@@ -178,6 +247,8 @@ function CanvasApp() {
       subscription = null;
     }
 
+    sendCursorLeave(diagramId, username);
+    setRemoteCursors({});
     disconnectCollaboration();
   };
 
@@ -494,7 +565,14 @@ const handleSelectDiagram = (id: number) => {
       <div style={{ display: 'flex', flex: 1, position: 'relative' }}>
         <ComponentPalette />
 
-        <div ref={wrapperRef} style={{ flex: 1 }} onDrop={onDrop} onDragOver={onDragOver}>
+        <div
+          ref={wrapperRef}
+          style={{ flex: 1, position: 'relative', minWidth: 0 }}
+          onDrop={onDrop}
+          onDragOver={onDragOver}
+          onMouseMove={handleCursorMove}
+          onMouseLeave={handleCursorLeave}
+        >
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -502,7 +580,8 @@ const handleSelectDiagram = (id: number) => {
             onEdgesChange={handleEdgesChange}
             onConnect={onConnect}
             // isValidConnection={isValidConnection}
-            onInit={setFlowInstance}
+            onInit={handleFlowInit}
+            onMove={(_, nextViewport) => setViewport(nextViewport)}
             nodeTypes={nodeTypes}
             fitView
           >
@@ -510,6 +589,48 @@ const handleSelectDiagram = (id: number) => {
             <Controls />
             <MiniMap pannable zoomable style={{ background: '#F1EFE8' }} />
           </ReactFlow>
+          <div
+            aria-hidden="true"
+            style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none', zIndex: 10 }}
+          >
+            {Object.entries(remoteCursors).map(([remoteUsername, cursor]) => {
+              const color = cursorColor(remoteUsername);
+              const displayName = Array.from(remoteUsername).slice(0, 7).join('');
+              return (
+                <div
+                  key={remoteUsername}
+                  style={{
+                    position: 'absolute',
+                    left: cursor.x * viewport.zoom + viewport.x,
+                    top: cursor.y * viewport.zoom + viewport.y,
+                    color,
+                    transform: 'translate(-1px, -1px)',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <svg width="19" height="24" viewBox="0 0 19 24" style={{ display: 'block' }}>
+                    <path d="M1 1v18l5-4 3 7 3-1.5-3-6.5h7L1 1Z" fill={color} stroke="white" strokeWidth="1.5" strokeLinejoin="round" />
+                  </svg>
+                  <span
+                    style={{
+                      display: 'inline-block',
+                      marginLeft: 12,
+                      padding: '3px 7px',
+                      borderRadius: 5,
+                      background: color,
+                      color: 'white',
+                      fontSize: 11,
+                      fontWeight: 600,
+                      lineHeight: 1.2,
+                      boxShadow: '0 1px 4px rgba(0,0,0,.18)',
+                    }}
+                  >
+                    {displayName}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
         </div>
 
 {showShare && currentDiagramId !== null && (

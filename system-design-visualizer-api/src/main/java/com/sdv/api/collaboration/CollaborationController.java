@@ -10,7 +10,9 @@ import java.util.Set;
 @Controller
 public class CollaborationController {
 
-    private static final Set<String> ALLOWED_TYPES = Set.of("NODE_CHANGE", "EDGE_CHANGE", "RELOAD");
+    private static final Set<String> ALLOWED_TYPES = Set.of(
+            "NODE_CHANGE", "EDGE_CHANGE", "CURSOR_MOVE", "CURSOR_LEAVE", "RELOAD"
+    );
 
     @MessageMapping("/diagram/{diagramId}/change")
     @SendTo("/topic/diagram/{diagramId}")

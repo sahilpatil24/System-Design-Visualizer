@@ -119,3 +119,13 @@ export function sendDiagramChange(
   });
 }
 
+export function sendCursorMove(diagramId: number, username: string, x: number, y: number) {
+  if (!client?.connected) return;
+  sendDiagramChange(diagramId, username, 'CURSOR_MOVE', { x, y });
+}
+
+export function sendCursorLeave(diagramId: number, username: string) {
+  if (!client?.connected) return;
+  sendDiagramChange(diagramId, username, 'CURSOR_LEAVE', null);
+}
+
