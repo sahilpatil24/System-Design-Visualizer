@@ -16,7 +16,8 @@ public class UserService {
 
     public UserProfileResponse getProfile(String username) {
         User user = userRepository.findByUsername(username)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Your account couldn't be found. Please sign in again."));
         return new UserProfileResponse(user.getUsername(), user.getEmail(), user.getCreatedAt());
     }
 
@@ -31,7 +32,8 @@ public class UserService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Username is already taken");
         }
         User user = userRepository.findByUsername(currentUsername)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Your account couldn't be found. Please sign in again."));
         user.setUsername(newUsername);
         userRepository.save(user);
         return new UserProfileResponse(user.getUsername(), user.getEmail(), user.getCreatedAt());

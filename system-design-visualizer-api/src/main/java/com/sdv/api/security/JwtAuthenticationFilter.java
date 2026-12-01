@@ -4,10 +4,16 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import com.sdv.api.error.ApiErrorWriter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpStatus;
 import org.springframework.lang.NonNull;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -24,13 +30,20 @@ import java.io.IOException;
 // per request even in edge cases (like internal request forwarding).
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
+    private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
 
     private final JwtService jwtService;
     private final CustomUserDetailsService userDetailsService;
+    private final ApiErrorWriter apiErrorWriter;
 
-    public JwtAuthenticationFilter(JwtService jwtService, CustomUserDetailsService userDetailsService) {
+    public JwtAuthenticationFilter(
+            JwtService jwtService,
+            CustomUserDetailsService userDetailsService,
+            ApiErrorWriter apiErrorWriter
+    ) {
         this.jwtService = jwtService;
         this.userDetailsService = userDetailsService;
+        this.apiErrorWriter = apiErrorWriter;
     }
 
     @Override
@@ -54,16 +67,29 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String token = authHeader.substring(7); // strip the "Bearer " prefix
 
         if (jwtService.isTokenValid(token)) {
-            String username = jwtService.extractUsername(token);
-            UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+            try {
+                String username = jwtService.extractUsername(token);
+                UserDetails userDetails = userDetailsService.loadUserByUsername(username);
 
-            // This object is what Spring Security uses to represent "who is
-            // making this request." Setting it on the SecurityContext is
-            // what actually marks the request as authenticated.
-            UsernamePasswordAuthenticationToken authToken =
-                    new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
-            authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-            SecurityContextHolder.getContext().setAuthentication(authToken);
+                // This object is what Spring Security uses to represent "who is
+                // making this request." Setting it on the SecurityContext is
+                // what actually marks the request as authenticated.
+                UsernamePasswordAuthenticationToken authToken =
+                        new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
+                authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                SecurityContextHolder.getContext().setAuthentication(authToken);
+            } catch (UsernameNotFoundException exception) {
+                SecurityContextHolder.clearContext();
+                apiErrorWriter.write(request, response, HttpStatus.UNAUTHORIZED,
+                        "Your session is no longer valid. Please sign in again.");
+                return;
+            } catch (DataAccessException exception) {
+                SecurityContextHolder.clearContext();
+                log.error("Could not verify the signed-in account for {}", request.getRequestURI(), exception);
+                apiErrorWriter.write(request, response, HttpStatus.INTERNAL_SERVER_ERROR,
+                        "We couldn't verify your account right now. Please try again.");
+                return;
+            }
         }
 
         filterChain.doFilter(request, response);

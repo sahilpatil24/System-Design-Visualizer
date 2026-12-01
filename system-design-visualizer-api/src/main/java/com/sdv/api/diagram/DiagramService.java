@@ -69,7 +69,8 @@ public class DiagramService {
     public Long joinByCode(String code, String username) {
         joinRateLimiter.check(username);
         Diagram diagram = diagramRepository.findByShareCode(code)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invalid code"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "That share code isn't valid. Check the code and try again."));
         Long userId = resolveUserId(username);
         if (!diagram.getOwnerId().equals(userId) && !collaboratorRepository.existsByDiagramIdAndUserId(diagram.getId(), userId)) {
             collaboratorRepository.save(new DiagramCollaborator(diagram.getId(), userId));
@@ -91,7 +92,8 @@ public class DiagramService {
     private Long resolveUserId(String username) {
         return userRepository.findByUsername(username)
                 .map(User::getId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Unknown user"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+                        "Your account could not be verified. Please sign in again."));
     }
 
     public List<DiagramSummary> listForUser(String username) {
@@ -184,7 +186,8 @@ public class DiagramService {
         try {
             return objectMapper.writeValueAsString(node);
         } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid diagram data");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The diagram contains information that couldn't be saved. Check it and try again.");
         }
     }
 
@@ -192,7 +195,8 @@ public class DiagramService {
         try {
             return objectMapper.readTree(json);
         } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Corrupted diagram data");
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "The saved diagram couldn't be read. Please try again or contact support.");
         }
     }
 

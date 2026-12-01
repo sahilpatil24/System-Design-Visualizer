@@ -22,18 +22,21 @@ export async function apiFetch<T>(
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers });
+  } catch {
+    throw new Error('Could not connect to the server. Check your connection and try again.');
+  }
 
   if (!response.ok) {
-    // Spring's default error responses look like { "message": "..." } or
-    // sometimes { "error": "...", "message": "..." } — try to surface
-    // something readable, but don't blow up if the body isn't JSON.
-    let message = `Request failed (${response.status})`;
+    let message = getFriendlyStatusMessage(response.status);
     try {
       const body = await response.json();
-      if (body?.message) message = body.message;
+      if (typeof body?.message === 'string' && body.message.trim()) message = body.message;
+      else if (typeof body?.detail === 'string' && body.detail.trim()) message = body.detail;
     } catch {
-      // response body wasn't JSON — stick with the generic message above
+      // Use the friendly status text when the response has no JSON message.
     }
     throw new Error(message);
   }
@@ -44,4 +47,15 @@ export async function apiFetch<T>(
   }
 
   return response.json() as Promise<T>;
+}
+
+function getFriendlyStatusMessage(status: number): string {
+  if (status === 400) return 'Some information is missing or invalid. Check the fields and try again.';
+  if (status === 401) return 'Please sign in again to continue.';
+  if (status === 403) return "You don't have permission to do that.";
+  if (status === 404) return "We couldn't find what you were looking for.";
+  if (status === 409) return 'This item already exists or has changed. Refresh and try again.';
+  if (status === 429) return 'Too many attempts. Wait a few minutes and try again.';
+  if (status >= 500) return 'Something went wrong on our side. Please try again later.';
+  return 'The request could not be completed. Please try again.';
 }

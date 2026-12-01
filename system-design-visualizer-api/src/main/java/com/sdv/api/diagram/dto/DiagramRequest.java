@@ -14,10 +14,10 @@ public class DiagramRequest {
     @NotBlank(message = "Diagram name is required")
     private String name;
 
-    @NotNull(message = "nodes is required (send an empty array if there are none)")
+    @NotNull(message = "Diagram nodes are required. Send an empty list if the diagram has none.")
     private JsonNode nodes;
 
-    @NotNull(message = "edges is required (send an empty array if there are none)")
+    @NotNull(message = "Diagram connections are required. Send an empty list if there are none.")
     private JsonNode edges;
 
     private Long baseVersion;

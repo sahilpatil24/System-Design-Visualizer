@@ -48,7 +48,8 @@ public class DiagramReviewService {
                     .replaceFirst("\\s*```$", "");
             return objectMapper.readValue(cleaned, ReviewResponse.class);
         } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Model returned invalid JSON");
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "The diagram review service returned an unreadable response. Please try again.");
         }
     }
 
@@ -78,7 +79,8 @@ public class DiagramReviewService {
             return "Components: " + String.join(", ", componentNames) + ".\n"
                  + "Connections: " + String.join(", ", connections) + ".";
         } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Could not read diagram data");
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "The diagram couldn't be prepared for review. Please try again.");
         }
     }
 }

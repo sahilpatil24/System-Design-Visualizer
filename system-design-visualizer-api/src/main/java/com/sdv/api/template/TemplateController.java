@@ -86,6 +86,7 @@ public class TemplateController {
         return TEMPLATES.stream()
                 .filter(t -> t.id().equals(id))
                 .findFirst()
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Template not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "That template couldn't be found. Refresh the page and try again."));
     }
 }

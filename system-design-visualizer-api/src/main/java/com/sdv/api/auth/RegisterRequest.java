@@ -13,15 +13,15 @@ import jakarta.validation.constraints.Size;
 public class RegisterRequest {
 
     @NotBlank(message = "Username is required")
-    @Size(min = 3, max = 30, message = "Username must be 3-30 characters")
+    @Size(min = 3, max = 30, message = "Choose a username between 3 and 30 characters")
     private String username;
 
     @NotBlank(message = "Email is required")
-    @Email(message = "Must be a valid email address")
+    @Email(message = "Enter a valid email address")
     private String email;
 
     @NotBlank(message = "Password is required")
-    @Size(min = 8, message = "Password must be at least 8 characters")
+    @Size(min = 8, message = "Choose a password with at least 8 characters")
     private String password;
 
     public String getUsername() {

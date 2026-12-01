@@ -21,6 +21,7 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import com.sdv.api.security.JwtAuthenticationFilter;
+import com.sdv.api.error.ApiErrorWriter;
 
 // This class configures how the whole app handles authentication.
 // Each @Bean method below registers one piece Spring wires together at
@@ -33,13 +34,19 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final UserDetailsService userDetailsService;
+    private final ApiErrorWriter apiErrorWriter;
 
     @Value("${app.cors.allowed-origins}")
     private String[] allowedOrigins;
 
-    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter, UserDetailsService userDetailsService) {
+    public SecurityConfig(
+            JwtAuthenticationFilter jwtAuthenticationFilter,
+            UserDetailsService userDetailsService,
+            ApiErrorWriter apiErrorWriter
+    ) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.userDetailsService = userDetailsService;
+        this.apiErrorWriter = apiErrorWriter;
     }
 
     // BCrypt is a one-way hashing algorithm designed for passwords — used
@@ -95,6 +102,15 @@ public class SecurityConfig {
                 // needed here and would just get in the way.
                 .csrf(csrf -> csrf.disable())
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
+                .exceptionHandling(errors -> errors
+                        .authenticationEntryPoint((request, response, exception) ->
+                                apiErrorWriter.write(request, response,
+                                        org.springframework.http.HttpStatus.UNAUTHORIZED,
+                                        "Please sign in to continue."))
+                        .accessDeniedHandler((request, response, exception) ->
+                                apiErrorWriter.write(request, response,
+                                        org.springframework.http.HttpStatus.FORBIDDEN,
+                                        "You don't have permission to do that.")))
                 // No server-side session — every request must carry its own
                 // valid JWT. This is what makes the API easy to scale
                 // horizontally later (no shared session store needed).
@@ -108,6 +124,7 @@ public class SecurityConfig {
                 .requestMatchers(org.springframework.http.HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers("/api/auth/**").permitAll()
                 .requestMatchers("/api/templates/**").permitAll()
+                .requestMatchers("/error").permitAll()
                 .requestMatchers("/ws").permitAll()
                 .anyRequest().authenticated()
                 )
