@@ -12,8 +12,11 @@ public class DiagramResponse {
     private Instant createdAt;
     private Instant updatedAt;
     private Long version;
+    private boolean isPublic;
+    private boolean isOwner;
 
-    public DiagramResponse(Long id, String name, JsonNode nodes, JsonNode edges, Instant createdAt, Instant updatedAt, Long version) {
+    public DiagramResponse(Long id, String name, JsonNode nodes, JsonNode edges, Instant createdAt,
+                           Instant updatedAt, Long version, boolean isPublic, boolean isOwner) {
         this.id = id;
         this.name = name;
         this.nodes = nodes;
@@ -21,6 +24,8 @@ public class DiagramResponse {
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
         this.version = version;
+        this.isPublic = isPublic;
+        this.isOwner = isOwner;
     }
 
     public Long getId() {
@@ -48,4 +53,8 @@ public class DiagramResponse {
     }
 
     public Long getVersion() { return version; }
+
+    public boolean getIsPublic() { return isPublic; }
+
+    public boolean getIsOwner() { return isOwner; }
 }

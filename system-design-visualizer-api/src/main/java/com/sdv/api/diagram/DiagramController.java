@@ -13,6 +13,8 @@ import org.springframework.web.bind.annotation.*;
 
 import com.sdv.api.diagram.dto.ShareResponse;
 import com.sdv.api.diagram.dto.JoinRequest;
+import com.sdv.api.diagram.dto.VisibilityRequest;
+import com.sdv.api.diagram.dto.DiagramVersionResponse;
 
 import java.util.List;
 
@@ -55,6 +57,23 @@ public class DiagramController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void disableSharing(@PathVariable Long id, Authentication authentication) {
         diagramService.disableSharing(id, authentication.getName());
+    }
+
+    @PatchMapping("/{id}/visibility")
+    public DiagramResponse setVisibility(@PathVariable Long id, @Valid @RequestBody VisibilityRequest request,
+                                         Authentication authentication) {
+        return diagramService.setVisibility(id, request.isPublic(), authentication.getName());
+    }
+
+    @GetMapping("/{id}/versions")
+    public List<DiagramVersionResponse> versions(@PathVariable Long id, Authentication authentication) {
+        return diagramService.listVersions(id, authentication.getName());
+    }
+
+    @PostMapping("/{id}/versions/{version}/restore")
+    public DiagramResponse restoreVersion(@PathVariable Long id, @PathVariable Long version,
+                                          Authentication authentication) {
+        return diagramService.restoreVersion(id, version, authentication.getName());
     }
 
     // GET /api/diagrams — list the current user's saved diagrams (summary only)

@@ -56,7 +56,7 @@ public class DiagramReviewService {
     // Turns the stored nodes/edges JSON into plain English the model can read.
     private String buildDescription(Diagram diagram) {
         try {
-            JsonNode nodes = objectMapper.readTree(diagram.getNodesJson());
+            JsonNode nodes = diagramService.getCurrentNodes(diagram);
             JsonNode edges = objectMapper.readTree(diagram.getEdgesJson());
 
             Map<String, String> labelById = new HashMap<>();

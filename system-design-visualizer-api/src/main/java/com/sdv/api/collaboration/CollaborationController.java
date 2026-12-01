@@ -11,7 +11,8 @@ import java.util.Set;
 public class CollaborationController {
 
     private static final Set<String> ALLOWED_TYPES = Set.of(
-            "NODE_CHANGE", "EDGE_CHANGE", "CURSOR_MOVE", "CURSOR_LEAVE", "RELOAD"
+            "NODE_CHANGE", "EDGE_CHANGE", "EDGE_LABEL", "DIAGRAM_STATE", "CURSOR_MOVE",
+            "CURSOR_LEAVE", "PRESENCE", "RELOAD"
     );
 
     @MessageMapping("/diagram/{diagramId}/change")

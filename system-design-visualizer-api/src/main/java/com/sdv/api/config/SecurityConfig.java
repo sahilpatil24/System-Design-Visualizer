@@ -124,6 +124,7 @@ public class SecurityConfig {
                 .requestMatchers(org.springframework.http.HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers("/api/auth/**").permitAll()
                 .requestMatchers("/api/templates/**").permitAll()
+                .requestMatchers("/api/public/diagrams/**").permitAll()
                 .requestMatchers("/error").permitAll()
                 .requestMatchers("/ws").permitAll()
                 .anyRequest().authenticated()
