@@ -9,7 +9,7 @@ import {
   Save, LayoutTemplate, FolderOpen, LogOut, FilePlus,
   Download, ChevronDown, Sparkles,
   // add to the lucide-react import:
-  Share2, Users 
+  Share2, Users, Search, Undo2, Redo2, History, Globe2, LockKeyhole, Link2
 } from 'lucide-react';
 
 interface Props {
@@ -28,11 +28,25 @@ interface Props {
   // add to Props interface: -- real time collaboration
   onShare: () => void;
   onJoin: () => void;
+  onSearch: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onShowVersions: () => void;
+  hasSavedDiagram: boolean;
+  isOwner: boolean;
+  isPublic: boolean;
+  onToggleVisibility: () => void;
+  onCopyPublicLink: () => void;
+  participants: string[];
 }
 
 export default function Toolbar({
   diagramName, onDiagramNameChange, onNew, onOpenTemplates, onOpenDiagrams,
   onSave, onExportPng, onExportSvg, onReview, saveStatus, username, onLogout, onShare, onJoin,
+  onSearch, onUndo, onRedo, canUndo, canRedo, onShowVersions, hasSavedDiagram,
+  isOwner, isPublic, onToggleVisibility, onCopyPublicLink, participants,
 }: Props) {
   const [exportOpen, setExportOpen] = useState(false);
   const [nameFocused, setNameFocused] = useState(false);
@@ -42,7 +56,7 @@ export default function Toolbar({
   return (
     <div
       style={{
-        display: 'flex', alignItems: 'center', gap: 8, padding: '10px 16px',
+        display: 'flex', alignItems: 'center', gap: 7, padding: '9px 12px', flexWrap: 'wrap',
         borderBottom: '1px solid #E5E4DE', background: '#FCFCFA',
         fontFamily: 'Inter, -apple-system, sans-serif',
       }}
@@ -70,6 +84,12 @@ export default function Toolbar({
       <ToolbarButton icon={<FilePlus size={14} />} label="New" onClick={onNew} />
       <ToolbarButton icon={<LayoutTemplate size={14} />} label="Templates" onClick={onOpenTemplates} />
       <ToolbarButton icon={<FolderOpen size={14} />} label="My diagrams" onClick={onOpenDiagrams} />
+      <ToolbarButton icon={<Search size={14} />} label="Search" onClick={onSearch} title="Search diagrams and users" />
+
+      <div style={{ display: 'flex', gap: 3, padding: 2, border: '1px solid #E5E4DE', borderRadius: 8 }}>
+        <ToolbarButton icon={<Undo2 size={14} />} label="" onClick={onUndo} disabled={!canUndo} title="Undo (Ctrl+Z)" />
+        <ToolbarButton icon={<Redo2 size={14} />} label="" onClick={onRedo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)" />
+      </div>
 
       <Divider />
 
@@ -114,8 +134,13 @@ export default function Toolbar({
       {/* // add buttons, near the Review button: */}
       <ToolbarButton icon={<Share2 size={14} />} label="Share" onClick={onShare} />
       <ToolbarButton icon={<Users size={14} />} label="Join" onClick={onJoin} />
+      {isOwner && hasSavedDiagram && <ToolbarButton icon={isPublic ? <Globe2 size={14} /> : <LockKeyhole size={14} />} label={isPublic ? 'Public' : 'Private'} onClick={onToggleVisibility} title="Change diagram visibility" />}
+      {isOwner && isPublic && hasSavedDiagram && <ToolbarButton icon={<Link2 size={14} />} label="Copy link" onClick={onCopyPublicLink} title="Copy the read-only public link" />}
+      {hasSavedDiagram && <ToolbarButton icon={<History size={14} />} label="History" onClick={onShowVersions} />}
 
       <span style={{ fontSize: 10.5, color: '#B4B2A9', width: 84 }}>{saveStatus}</span>
+
+      {participants.length > 0 && <PresenceBar participants={participants} />}
 
       <Divider />
 
@@ -130,6 +155,17 @@ export default function Toolbar({
 
 function Divider() {
   return <div style={{ width: 1, height: 22, background: '#E5E4DE', margin: '0 4px' }} />;
+}
+
+function PresenceBar({ participants }: { participants: string[] }) {
+  const shown = participants.slice(0, 3);
+  return (
+    <div title={`Online: ${participants.join(', ')}`} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '3px 7px 3px 4px', border: '1px solid #d9eee4', borderRadius: 18, background: '#f2fbf6' }}>
+      <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#16a06a', boxShadow: '0 0 0 3px #d8f3e5' }} />
+      <div style={{ display: 'flex', paddingLeft: 2 }}>{shown.map((person, index) => <span key={person} title={person} style={{ width: 22, height: 22, marginLeft: index ? -5 : 0, border: '2px solid white', borderRadius: '50%', display: 'grid', placeItems: 'center', fontSize: 9, fontWeight: 700, color: '#155e45', background: ['#c9f1de', '#dbeafe', '#ede9fe'][index] }}>{Array.from(person)[0]?.toUpperCase()}</span>)}</div>
+      <span style={{ fontSize: 10, color: '#247354', fontWeight: 600 }}>{participants.length} online</span>
+    </div>
+  );
 }
 
 function DropdownItem({ label, onClick }: { label: string; onClick: () => void }) {
@@ -151,7 +187,7 @@ function DropdownItem({ label, onClick }: { label: string; onClick: () => void }
 }
 
 function ToolbarButton({
-  icon, label, onClick, variant = 'ghost', trailing, title,
+  icon, label, onClick, variant = 'ghost', trailing, title, disabled = false,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -159,6 +195,7 @@ function ToolbarButton({
   variant?: 'ghost' | 'primary' | 'ai';
   trailing?: React.ReactNode;
   title?: string;
+  disabled?: boolean;
 }) {
   const [hover, setHover] = useState(false);
 
@@ -191,10 +228,11 @@ function ToolbarButton({
   return (
     <button
       onClick={onClick}
-      onMouseEnter={() => setHover(true)}
+      disabled={disabled}
+      onMouseEnter={() => { if (!disabled) setHover(true); }}
       onMouseLeave={() => setHover(false)}
       title={title}
-      style={{ ...base, ...variants[variant] }}
+      style={{ ...base, ...variants[variant], opacity: disabled ? 0.4 : 1, cursor: disabled ? 'not-allowed' : 'pointer' }}
     >
       {icon}
       {label}

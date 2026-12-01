@@ -10,12 +10,13 @@
 
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BrowserRouter, Routes, Route, useParams, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, useParams, useNavigate, useLocation } from 'react-router-dom';
 import ReactFlow, {
   ReactFlowProvider,
   Background,
   Controls,
   MiniMap,
+  Panel,
   addEdge,
   applyNodeChanges,
   applyEdgeChanges,
@@ -39,6 +40,7 @@ import {
   sendDiagramChange,
   sendCursorMove,
   sendCursorLeave,
+  sendPresence,
   disconnectCollaboration,
 } from './collaboration/collaborationClient';
 import type { NodeChange, EdgeChange } from 'reactflow';
@@ -54,12 +56,15 @@ import DiagramNode, { type DiagramNodeData } from './components/DiagramNode';
 import { getComponentType } from './data/componentTypes';
 import { checkConnection } from './data/connectionRules';
 import { TEMPLATES } from './data/templates';
-import { createDiagram, getDiagram, updateDiagram } from './api/diagrams';
+import { createDiagram, getDiagram, updateDiagram, setDiagramVisibility as updateDiagramVisibility, type DiagramPayload } from './api/diagrams';
 import { exportAsPng, exportAsSvg } from './utils/export';
 import { useAuth, AuthProvider } from './context/AuthContext';
 
 import ProfilePage from './components/ProfilePage';
 import ReviewPanel from './components/ReviewPanel';
+import GlobalSearch from './components/GlobalSearch';
+import VersionsModal from './components/VersionsModal';
+import PublicDiagramPage from './components/PublicDiagramPage';
 import { reviewDiagram, type ReviewResponse } from './api/diagrams';
 import type { StompSubscription } from '@stomp/stompjs';
 
@@ -72,6 +77,11 @@ interface RemoteCursor {
   x: number;
   y: number;
   updatedAt: number;
+}
+
+interface CanvasSnapshot {
+  nodes: Node<DiagramNodeData>[];
+  edges: Edge[];
 }
 
 function cursorColor(username: string): string {
@@ -92,6 +102,11 @@ function CanvasApp() {
   ]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge[]>([]);
   const [remoteCursors, setRemoteCursors] = useState<Record<string, RemoteCursor>>({});
+  const [remoteParticipants, setRemoteParticipants] = useState<Record<string, number>>({});
+  const [collaborationConnected, setCollaborationConnected] = useState(false);
+  const [historyButtons, setHistoryButtons] = useState({ canUndo: false, canRedo: false });
+  const historyRef = useRef({ past: [] as CanvasSnapshot[], future: [] as CanvasSnapshot[] });
+  const nodeDragActive = useRef(false);
 
   
 
@@ -100,9 +115,13 @@ function CanvasApp() {
   // should create a new one. Once it has an id, Save updates that same one.
   const [currentDiagramId, setCurrentDiagramId] = useState<number | null>(null);
   const [currentVersion, setCurrentVersion] = useState<number | undefined>(undefined);
+  const [diagramIsPublic, setDiagramIsPublic] = useState(false);
+  const [diagramIsOwner, setDiagramIsOwner] = useState(false);
   const [saveStatus, setSaveStatus] = useState('Not saved yet');
   const [showTemplates, setShowTemplates] = useState(false);
   const [showDiagrams, setShowDiagrams] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
+  const [showVersions, setShowVersions] = useState(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -120,6 +139,70 @@ function CanvasApp() {
 
   const lastDragSent = useRef(0);
   const lastCursorSent = useRef(0);
+
+  const syncHistoryButtons = useCallback(() => {
+    setHistoryButtons({
+      canUndo: historyRef.current.past.length > 0,
+      canRedo: historyRef.current.future.length > 0,
+    });
+  }, []);
+
+  const recordHistory = useCallback(() => {
+    historyRef.current.past.push({ nodes: [...nodes], edges: [...edges] });
+    if (historyRef.current.past.length > 100) historyRef.current.past.shift();
+    historyRef.current.future = [];
+    syncHistoryButtons();
+  }, [nodes, edges, syncHistoryButtons]);
+
+  const resetHistory = useCallback(() => {
+    historyRef.current = { past: [], future: [] };
+    syncHistoryButtons();
+  }, [syncHistoryButtons]);
+
+  const handleUndo = useCallback(() => {
+    const target = historyRef.current.past.pop();
+    if (!target) return;
+    historyRef.current.future.push({ nodes: [...nodes], edges: [...edges] });
+    setNodes(target.nodes);
+    setEdges(target.edges);
+    setSaveStatus('Unsaved changes');
+    if (diagramIdParam && username) {
+      sendDiagramChange(Number(diagramIdParam), username, 'DIAGRAM_STATE', target);
+    }
+    syncHistoryButtons();
+  }, [nodes, edges, setNodes, setEdges, diagramIdParam, username, syncHistoryButtons]);
+
+  const handleRedo = useCallback(() => {
+    const target = historyRef.current.future.pop();
+    if (!target) return;
+    historyRef.current.past.push({ nodes: [...nodes], edges: [...edges] });
+    setNodes(target.nodes);
+    setEdges(target.edges);
+    setSaveStatus('Unsaved changes');
+    if (diagramIdParam && username) {
+      sendDiagramChange(Number(diagramIdParam), username, 'DIAGRAM_STATE', target);
+    }
+    syncHistoryButtons();
+  }, [nodes, edges, setNodes, setEdges, diagramIdParam, username, syncHistoryButtons]);
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return;
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) handleRedo();
+        else handleUndo();
+      } else if (key === 'y') {
+        event.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, [handleUndo, handleRedo]);
 
   const handleFlowInit = useCallback((instance: ReactFlowInstance) => {
     setFlowInstance(instance);
@@ -154,7 +237,17 @@ function CanvasApp() {
       });
     };
     const timer = window.setInterval(expireInactiveCursors, 5_000);
-    return () => window.clearInterval(timer);
+    const presenceTimer = window.setInterval(() => {
+      const cutoff = Date.now() - 45_000;
+      setRemoteParticipants((current) => {
+        const active = Object.fromEntries(Object.entries(current).filter(([, lastSeen]) => lastSeen >= cutoff));
+        return Object.keys(active).length === Object.keys(current).length ? current : active;
+      });
+    }, 5_000);
+    return () => {
+      window.clearInterval(timer);
+      window.clearInterval(presenceTimer);
+    };
   }, []);
   
   useEffect(() => {
@@ -177,8 +270,12 @@ function CanvasApp() {
   );
 
   let subscription: StompSubscription | null = null;
+  let heartbeatTimer: number | null = null;
 
   connectCollaboration(token, () => {
+    setCollaborationConnected(true);
+    if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
+    subscription?.unsubscribe();
     console.log(
       `🟢 Connected to diagram ${diagramId}`
     );
@@ -194,6 +291,18 @@ function CanvasApp() {
             event
           );
 
+          if (event.type === 'PRESENCE' && typeof event.username === 'string') {
+            if (event.payload?.status === 'offline') {
+              setRemoteParticipants((current) => {
+                const next = { ...current };
+                delete next[event.username];
+                return next;
+              });
+            } else {
+              setRemoteParticipants((current) => ({ ...current, [event.username]: Date.now() }));
+            }
+            return;
+          }
           if (event.username === username) {
             return;
           }
@@ -221,6 +330,16 @@ function CanvasApp() {
             const changes = event.payload as EdgeChange[];
             setEdges((current) => applyEdgeChanges(
               changes.filter((change) => change.type !== 'add' || !current.some((edge) => edge.id === change.item.id)), current));
+          } else if (event.type === 'EDGE_LABEL') {
+            const { id: edgeId, label } = event.payload ?? {};
+            if (typeof edgeId === 'string') {
+              setEdges((current) => current.map((edge) => edge.id === edgeId ? { ...edge, label: label || undefined } : edge));
+            }
+          } else if (event.type === 'DIAGRAM_STATE') {
+            if (Array.isArray(event.payload?.nodes) && Array.isArray(event.payload?.edges)) {
+              setNodes(event.payload.nodes);
+              setEdges(event.payload.edges);
+            }
           } else if (event.type === 'RELOAD') {
             loadDiagram(diagramId);
           }
@@ -233,6 +352,16 @@ function CanvasApp() {
         }
       }
     );
+    sendPresence(diagramId, username, 'online');
+    heartbeatTimer = window.setInterval(() => sendPresence(diagramId, username, 'online'), 15_000);
+  }, () => {
+    setCollaborationConnected(false);
+    if (heartbeatTimer !== null) {
+      window.clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    setRemoteParticipants({});
+    setRemoteCursors({});
   });
 
   // IMPORTANT:
@@ -242,13 +371,17 @@ function CanvasApp() {
       `🔌 Leaving collaboration for diagram ${diagramId}`
     );
 
+    if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
+    setCollaborationConnected(false);
+    sendPresence(diagramId, username, 'offline');
+    sendCursorLeave(diagramId, username);
     if (subscription) {
       subscription.unsubscribe();
       subscription = null;
     }
 
-    sendCursorLeave(diagramId, username);
     setRemoteCursors({});
+    setRemoteParticipants({});
     disconnectCollaboration();
   };
 
@@ -263,6 +396,14 @@ function CanvasApp() {
 
   const handleNodesChange = useCallback(
   (changes: NodeChange[]) => {
+    const beginsNodeDrag = changes.some((change) => change.type === 'position' && change.dragging === true);
+    const endsNodeDrag = changes.some((change) => change.type === 'position' && change.dragging === false);
+    const discreteChange = changes.some((change) => change.type === 'add' || change.type === 'remove');
+    if ((beginsNodeDrag && !nodeDragActive.current) || (discreteChange && !nodeDragActive.current)) {
+      recordHistory();
+    }
+    if (beginsNodeDrag) nodeDragActive.current = true;
+    if (endsNodeDrag) nodeDragActive.current = false;
 
     // Apply the change locally immediately.
     onNodesChange(changes);
@@ -285,6 +426,7 @@ function CanvasApp() {
   },
   [
     onNodesChange,
+    recordHistory,
     diagramIdParam,
     username,
     lastDragSent,
@@ -341,20 +483,35 @@ function CanvasApp() {
       sourceHandle: connection.sourceHandle,
       targetHandle: connection.targetHandle,
     };
+    recordHistory();
     setEdges((eds) => addEdge(newEdge, eds));
     if (diagramIdParam && username) {
       sendDiagramChange(Number(diagramIdParam), username, 'EDGE_CHANGE', [{ type: 'add', item: newEdge }]);
     }
   },
-  [getNodeComponentType, setEdges, diagramIdParam, username]
+  [getNodeComponentType, setEdges, diagramIdParam, username, recordHistory]
 );
 
   const handleEdgesChange = useCallback((changes: EdgeChange[]) => {
+    if (changes.some((change) => change.type === 'remove' || change.type === 'add')) recordHistory();
     onEdgesChange(changes);
     if (!diagramIdParam || !username) return;
     const syncable = changes.filter((change) => change.type === 'remove' || change.type === 'add');
     if (syncable.length) sendDiagramChange(Number(diagramIdParam), username, 'EDGE_CHANGE', syncable);
-  }, [onEdgesChange, diagramIdParam, username]);
+  }, [onEdgesChange, diagramIdParam, username, recordHistory]);
+
+const handleEdgeDoubleClick = useCallback((_event: React.MouseEvent, edge: Edge) => {
+  const currentLabel = typeof edge.label === 'string' ? edge.label : '';
+  const value = window.prompt('Connection label', currentLabel);
+  if (value === null) return;
+  const label = value.trim();
+  recordHistory();
+  setEdges((current) => current.map((item) => item.id === edge.id ? { ...item, label: label || undefined } : item));
+  setSaveStatus('Unsaved changes');
+  if (diagramIdParam && username) {
+    sendDiagramChange(Number(diagramIdParam), username, 'EDGE_LABEL', { id: edge.id, label });
+  }
+}, [recordHistory, setEdges, diagramIdParam, username]);
 
 const [showReview, setShowReview] = useState(false);
 const [showShare, setShowShare] = useState(false);
@@ -392,12 +549,13 @@ const [reviewError, setReviewError] = useState<string | null>(null);
         position,
         data: { label: def.label, componentType: type },
       };
+      recordHistory();
       setNodes((nds) => nds.concat(newNode));
       if (diagramIdParam && username) {
         sendDiagramChange(Number(diagramIdParam), username, 'NODE_CHANGE', [{ type: 'add', item: newNode }]);
       }
     },
-    [flowInstance, setNodes, diagramIdParam, username]
+    [flowInstance, setNodes, diagramIdParam, username, recordHistory]
   );
 
   // --- Toolbar actions --------------------------------------------------
@@ -409,6 +567,9 @@ const [reviewError, setReviewError] = useState<string | null>(null);
     setDiagramName('Untitled diagram');
     setCurrentDiagramId(null);
     setCurrentVersion(undefined);
+    setDiagramIsPublic(false);
+    setDiagramIsOwner(false);
+    resetHistory();
     setSaveStatus('Not saved yet');
     navigate('/');
   };
@@ -424,10 +585,14 @@ const [reviewError, setReviewError] = useState<string | null>(null);
         const created = await createDiagram(diagramName, nodes, edges, token);
         setCurrentDiagramId(created.id);
         setCurrentVersion(created.version);
+        setDiagramIsPublic(created.isPublic);
+        setDiagramIsOwner(created.isOwner);
         navigate(`/diagram/${created.id}`, { replace: true });
       } else {
         const updated = await updateDiagram(currentDiagramId, diagramName, nodes, edges, token, currentVersion);
         setCurrentVersion(updated.version);
+        setDiagramIsPublic(updated.isPublic);
+        setDiagramIsOwner(updated.isOwner);
       }
       setSaveStatus('Saved just now');
     } catch (err) {
@@ -478,6 +643,9 @@ const handleReview = async () => {
     setDiagramName(template.name);
     setCurrentDiagramId(null); // a template is a starting point, not a saved diagram yet
     setCurrentVersion(undefined);
+    setDiagramIsPublic(false);
+    setDiagramIsOwner(false);
+    resetHistory();
     setSaveStatus('Not saved yet');
     setShowTemplates(false);
     navigate('/');
@@ -493,6 +661,9 @@ const loadDiagram = async (id: number) => {
     setDiagramName(diagram.name);
     setCurrentDiagramId(diagram.id);
     setCurrentVersion(diagram.version);
+    setDiagramIsPublic(diagram.isPublic);
+    setDiagramIsOwner(diagram.isOwner);
+    resetHistory();
     setSaveStatus(`Loaded (saved ${new Date(diagram.updatedAt).toLocaleString()})`);
   } catch (err) {
     setSaveStatus(err instanceof Error ? err.message : 'Failed to load diagram');
@@ -509,6 +680,37 @@ const refreshDiagramVersion = async (id: number) => {
   }
 };
 
+const handleToggleVisibility = async () => {
+  if (!token || currentDiagramId === null || !diagramIsOwner) return;
+  try {
+    const updated = await updateDiagramVisibility(currentDiagramId, !diagramIsPublic, token);
+    setDiagramIsPublic(updated.isPublic);
+    setCurrentVersion(updated.version);
+    setSaveStatus(updated.isPublic ? 'Diagram is public' : 'Diagram is private');
+  } catch (error) {
+    setSaveStatus(error instanceof Error ? error.message : 'Could not update visibility');
+  }
+};
+
+const handleCopyPublicLink = async () => {
+  if (currentDiagramId === null) return;
+  try {
+    await navigator.clipboard.writeText(`${window.location.origin}/public/diagram/${currentDiagramId}`);
+    setSaveStatus('Public link copied');
+  } catch {
+    setSaveStatus('Clipboard access was denied');
+  }
+};
+
+const handleVersionRestored = (diagram: DiagramPayload) => {
+  setNodes(diagram.nodes);
+  setEdges(diagram.edges);
+  setDiagramName(diagram.name);
+  setCurrentVersion(diagram.version);
+  setSaveStatus('Restored saved version');
+  resetHistory();
+};
+
 useEffect(() => {
   if (!diagramIdParam) return;
   const id = Number(diagramIdParam);
@@ -519,6 +721,20 @@ const handleSelectDiagram = (id: number) => {
   setShowDiagrams(false);
   navigate(`/diagram/${id}`);
 };
+
+const handleSelectSearchDiagram = (id: number, isPublic: boolean) => {
+  setShowSearch(false);
+  navigate(isPublic ? `/public/diagram/${id}` : `/diagram/${id}`);
+};
+
+const handleSelectSearchUser = (profileUsername: string) => {
+  setShowSearch(false);
+  navigate(`/profile/${encodeURIComponent(profileUsername)}`);
+};
+
+const participants = diagramIdParam && collaborationConnected
+  ? Object.keys(remoteParticipants)
+  : [];
 
 
   const handleExportPng = () => {
@@ -560,6 +776,18 @@ const handleSelectDiagram = (id: number) => {
           setShowShare(true);
         }}
         onJoin={() => setShowJoin(true)}
+        onSearch={() => setShowSearch(true)}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        canUndo={historyButtons.canUndo}
+        canRedo={historyButtons.canRedo}
+        onShowVersions={() => setShowVersions(true)}
+        hasSavedDiagram={currentDiagramId !== null}
+        isOwner={diagramIsOwner}
+        isPublic={diagramIsPublic}
+        onToggleVisibility={handleToggleVisibility}
+        onCopyPublicLink={handleCopyPublicLink}
+        participants={participants}
       />
 
       <div style={{ display: 'flex', flex: 1, position: 'relative' }}>
@@ -579,6 +807,7 @@ const handleSelectDiagram = (id: number) => {
             onNodesChange={handleNodesChange}
             onEdgesChange={handleEdgesChange}
             onConnect={onConnect}
+            onEdgeDoubleClick={handleEdgeDoubleClick}
             // isValidConnection={isValidConnection}
             onInit={handleFlowInit}
             onMove={(_, nextViewport) => setViewport(nextViewport)}
@@ -588,6 +817,7 @@ const handleSelectDiagram = (id: number) => {
             <Background gap={18} color="#D3D1C7" />
             <Controls />
             <MiniMap pannable zoomable style={{ background: '#F1EFE8' }} />
+            <Panel position="bottom-left"><span style={{ padding: '5px 8px', borderRadius: 7, background: 'rgba(255,255,255,.86)', color: '#778397', fontSize: 10 }}>Double-click a connection to edit its label</span></Panel>
           </ReactFlow>
           <div
             aria-hidden="true"
@@ -659,6 +889,8 @@ const handleSelectDiagram = (id: number) => {
   }}
 />
         )}
+        {showSearch && token && <GlobalSearch token={token} onClose={() => setShowSearch(false)} onSelectDiagram={handleSelectSearchDiagram} onSelectUser={handleSelectSearchUser} />}
+        {showVersions && currentDiagramId !== null && token && <VersionsModal diagramId={currentDiagramId} token={token} onClose={() => setShowVersions(false)} onRestore={handleVersionRestored} />}
         <ReviewPanel
             open={showReview}
             review={reviewData}
@@ -681,12 +913,15 @@ const handleSelectDiagram = (id: number) => {
 // to exist.
 function AuthGate() {
   const { token } = useAuth();
-  if (!token) return <AuthScreen />;
+  const location = useLocation();
+  if (!token && !location.pathname.startsWith('/public/diagram/')) return <AuthScreen />;
   return (
     <Routes>
       <Route path="/" element={<ReactFlowProvider><CanvasApp /></ReactFlowProvider>} />
       <Route path="/diagram/:id" element={<ReactFlowProvider><CanvasApp /></ReactFlowProvider>} />
+      <Route path="/public/diagram/:id" element={<PublicDiagramPage />} />
       <Route path="/profile" element={<ProfilePage />} />
+      <Route path="/profile/:username" element={<ProfilePage />} />
     <Route path="/join" element={<JoinPage />} />
     </Routes>
   );

@@ -7,7 +7,8 @@ let client: Client | null = null;
 
 export function connectCollaboration(
   token: string,
-  onConnected: () => void
+  onConnected: () => void,
+  onDisconnected: () => void = () => undefined
 ) {
   if (client?.active) {
     console.log('[Collaboration] Already connecting/connected');
@@ -50,6 +51,7 @@ export function connectCollaboration(
 
     onWebSocketClose: () => {
       console.log('🟠 [Collaboration] WebSocket closed');
+      onDisconnected();
     },
   });
 
@@ -90,6 +92,9 @@ export function disconnectCollaboration() {
     '🔌 [Collaboration] Disconnecting'
   );
 
+  // This is an intentional route change/logout, not a connection failure.
+  // Avoid running a stale disconnect callback after a new diagram connects.
+  client.onWebSocketClose = () => undefined;
   client.deactivate();
   client = null;
 }
@@ -127,5 +132,10 @@ export function sendCursorMove(diagramId: number, username: string, x: number, y
 export function sendCursorLeave(diagramId: number, username: string) {
   if (!client?.connected) return;
   sendDiagramChange(diagramId, username, 'CURSOR_LEAVE', null);
+}
+
+export function sendPresence(diagramId: number, username: string, status: 'online' | 'offline') {
+  if (!client?.connected) return;
+  sendDiagramChange(diagramId, username, 'PRESENCE', { status });
 }
 
