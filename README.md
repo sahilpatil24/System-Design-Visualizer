@@ -2,14 +2,14 @@
 
 System Design Visualizer is a full-stack workspace for drawing, reviewing, sharing, and collaboratively editing system architecture diagrams. It combines a React Flow canvas with a Spring Boot API, PostgreSQL persistence, WebSocket collaboration, and AI-powered design feedback.
 
-> **Project status:** Diagram authoring, accounts, search, profiles, sharing, collaboration, version history, and Groq-powered reviews are implemented. Retrieval-augmented generation (RAG) is planned and documented below; it is not part of the current runtime yet.
+> **Project status:** Diagram authoring, accounts, discovery, public profiles, sharing, live collaboration, version history, and retrieval-grounded AI reviews are implemented. Review references are curated Markdown cards indexed in PostgreSQL and synthesized by the configured Groq model.
 
 ## Contents
 
 - [Highlights](#highlights)
 - [Architecture](#architecture)
-- [Current AI review](#current-ai-review)
-- [Planned RAG review](#planned-rag-review)
+- [AI review and RAG](#ai-review-and-rag)
+- [Knowledge base](#knowledge-base)
 - [Technology](#technology)
 - [Run locally](#run-locally)
 - [Configuration](#configuration)
@@ -43,7 +43,8 @@ System Design Visualizer is a full-stack workspace for drawing, reviewing, shari
 ### History and AI feedback
 
 - Save versioned diagram changes, browse version history, and restore an earlier saved version.
-- Request an AI review that highlights missing components, bottlenecks, and an alternative design. The backend sends the diagram description to Groq and returns a structured response.
+- Request a cached, evidence-backed review of the saved graph. Deterministic checks cover resilience, databases, caches, load balancing, asynchronous fan-out, connectivity, and rough capacity mismatches.
+- Open citations to read the exact knowledge card used by a finding. Re-run a review explicitly when you want a fresh model response.
 
 ## Architecture
 
@@ -61,65 +62,94 @@ flowchart LR
         REST[REST controllers and services]
         Auth[JWT authentication and access checks]
         WS[STOMP collaboration endpoint]
-        Review[Diagram review service]
+        Review[Review, graph checks, retrieval, cache]
         REST --> Auth
         REST --> Review
     end
 
-    DB[(PostgreSQL)]
+    DB[(PostgreSQL<br/>application data, knowledge cards, review cache)]
+    Embed[Cohere Embed 5 Fast]
     Groq[Groq chat completions API]
     Browser -->|REST with JWT| REST
     Browser <-->|STOMP over WebSocket| WS
     REST <--> DB
     WS <--> DB
-    Review -->|Server-to-server request| Groq
+    Review <-->|query embeddings| Embed
+    Review <-->|FTS and JSONB cosine scan| DB
+    Review -->|grounded synthesis| Groq
 ```
 
-The browser owns the interactive editing experience. The API owns authentication, authorization, persistence, and AI-provider calls. The Groq key stays on the backend; it is never sent to the frontend.
+The browser owns the interactive editing experience. The API owns authentication, authorization, persistence, retrieval, caching, and provider calls. Both provider keys stay on the backend; they are never sent to the frontend.
 
-## Current AI review
+## AI review and RAG
 
-The implemented review endpoint describes the saved diagram’s components and connections, asks the configured Groq model for a structured review, and returns the result to the review panel.
+The review pipeline only reads the saved diagram after the existing owner or collaborator access check. It hashes the stored node and edge JSON and looks up a result keyed by diagram content, searchable knowledge-card content, the model, and the prompt version. A cache hit returns immediately without embedding or model calls. `?force=true` skips that lookup.
+
+```mermaid
+flowchart LR
+    Saved[Saved diagram] --> Auth[Authorize owner or collaborator]
+    Auth --> Key[Hash diagram content]
+    Key --> Cache{Matching review cached?}
+    Cache -->|Yes, unless forced| Return[Return cached review]
+    Cache -->|No or forced| Graph[Build typed graph]
+    Graph --> Rules[Deterministic checks]
+    Rules --> Queries[Focused retrieval queries]
+    Queries --> Hybrid[Hybrid search and RRF]
+    Hybrid <--> PG[(PostgreSQL full-text and JSONB embeddings)]
+    Hybrid --> Grounded[Grounded prompt with retrieved cards]
+    Grounded --> Groq[Groq synthesis]
+    Groq --> Verify[Validate citations and node IDs]
+    Verify --> Save[Store successful review]
+    Save --> Return
+    Rules --> Fallback[Deterministic-only fallback]
+    Fallback --> Return
+```
+
+### Retrieval flow
 
 ```mermaid
 sequenceDiagram
     actor User
-    participant UI as React UI
+    participant UI as Review panel
     participant API as Spring Boot API
     participant DB as PostgreSQL
-    participant G as Groq
-    User->>UI: Request a diagram review
-    UI->>API: POST /api/diagrams/{id}/review (JWT)
-    API->>DB: Load owned diagram
-    DB-->>API: Nodes and edges
-    API->>G: Diagram description and review instructions
-    G-->>API: Structured review response
-    API-->>UI: Missing items, bottlenecks, alternative
-    UI-->>User: Display review panel
+    participant Cohere as Cohere Embed API
+    participant Groq as Groq chat API
+    User->>UI: Open review panel
+    UI->>API: GET /api/diagrams/{id}/review
+    API->>DB: Check current content and knowledge version
+    alt Cached review exists
+        DB-->>API: Stored JSON
+        API-->>UI: Review with cached=true
+    else No cache or user runs review
+        API->>DB: Load saved graph and run deterministic checks
+        API->>Cohere: Embed focused queries (if key is available)
+        API->>DB: Hybrid full-text and cosine retrieval
+        API->>Groq: Diagram, deterministic findings, retrieved cards
+        Groq-->>API: Structured JSON response
+        API->>API: Verify card citations and graph node IDs
+        API->>DB: Cache successful review; retain latest five per diagram
+        API-->>UI: Review and citations
+    end
 ```
 
-## Planned RAG review
+### Knowledge base
 
-RAG (retrieval-augmented generation) is the next planned improvement to diagram review. It will retrieve relevant, curated system-design guidance before asking the existing Groq model to produce feedback. This is **future architecture**, not a feature available in the application today. Embedding provider/model settings and the database migration approach still need to be finalized before implementation.
+There are 33 original Markdown cards in `system-design-visualizer-api/src/main/resources/knowledge/`. Each has YAML metadata, a content hash, and the sections **Summary**, **When it applies**, **Guidance**, **Trade-offs**, **When not to apply**, and **References**. All cards start as `draft`; set `KNOWLEDGE_ONLY_APPROVED=true` to restrict retrieval and citation display to approved cards.
 
-```mermaid
-flowchart LR
-    Diagram[Saved diagram and deterministic checks]
-    Embed[Create query embedding<br/>planned provider and model]
-    Retrieve[Retrieve relevant knowledge cards]
-    Vectors[(PostgreSQL with pgvector<br/>planned knowledge and vectors)]
-    Prompt[Build grounded review prompt]
-    LLM[Existing Groq chat model]
-    Check[Validate response and source references]
-    Cache[(Cache by diagram version and model)]
-    Result[Review with actionable guidance]
+At API startup, `KnowledgeIngestionRunner` parses the cards, embeds new or changed content, upserts rows in `knowledge_chunk`, and removes rows for files that were deleted. The process logs an embedding warning and continues if Cohere is unavailable; PostgreSQL full-text retrieval remains usable.
 
-    Diagram --> Embed --> Retrieve
-    Vectors --> Retrieve
-    Retrieve --> Prompt --> LLM --> Check --> Cache --> Result
-```
+The configured embedding model is Cohere **Embed 5 Fast**, `embed-v5.0-fast`, at 1536 dimensions. Documents use `search_document` and review queries use `search_query`. PostgreSQL full-text search is combined with exact cosine similarity and reciprocal-rank fusion, then limited to eight cards. Deterministic checks place their associated cards at the top when those cards are searchable.
 
-The intended implementation sequence is to curate and source the knowledge cards, choose an embedding model and dimensions, prepare a versioned schema migration, implement retrieval, ground the Groq prompt in retrieved evidence, validate the output, and evaluate review quality. Database schema or extension changes will be handled explicitly as part of that implementation.
+The local PostgreSQL server does not have `pgvector` installed. To keep the feature self-contained and avoid installing a database extension, embeddings are stored as JSONB and cosine similarity is calculated in the backend. This scans the small curated corpus (33 cards); it is appropriate for this initial knowledge base, but a larger corpus should move to `pgvector` and a vector index. The schema initializer creates only the two application tables and a full-text index; it does not install extensions.
+
+If embedding calls fail or no Cohere key is available, review queries fall back to PostgreSQL full-text retrieval. If no references can be retrieved or Groq synthesis fails, the API returns deterministic findings only. Successful generated reviews are cached; deterministic-only fallbacks are not cached. The in-memory limit is ten uncached reviews per user per hour per backend process.
+
+### Known boundaries
+
+- The current component palette has no object-storage node, so the reviewer cannot infer when a CDN is missing for static assets.
+- The canvas has no node-highlighting API; selecting a finding shows its component IDs but does not focus or highlight nodes.
+- Default component capacities are rough comparison values and are called out as placeholders in the finding.
 
 ## Technology
 
@@ -130,8 +160,9 @@ The intended implementation sequence is to curate and source the knowledge cards
 | Backend | Java 17, Spring Boot, Spring Security, Spring Data JPA |
 | Persistence | PostgreSQL |
 | Authentication | JWT and BCrypt password hashing |
-| Current AI review | Groq chat completions API |
-| Planned RAG retrieval | PostgreSQL with pgvector and an embedding model (not implemented) |
+| AI synthesis | Groq chat completions API |
+| Embeddings | Cohere Embed 5 Fast (`embed-v5.0-fast`) |
+| Retrieval | PostgreSQL full-text search, JSONB cosine similarity, reciprocal-rank fusion |
 
 ## Run locally
 
@@ -140,13 +171,14 @@ The intended implementation sequence is to curate and source the knowledge cards
 - Java 17 and Maven
 - Node.js `^20.19.0` or `>=22.12.0` and npm (required by the locked Vite version)
 - A PostgreSQL database configured for the API
-- A Groq API key for the current AI review feature
+- A Groq API key for generated review synthesis (deterministic checks still work without it)
+- A Cohere API key to enable semantic retrieval (full-text retrieval still works without it)
 
 ### 1. Configure the backend
 
 Set the local database connection and a development JWT secret in the ignored `system-design-visualizer-api/src/main/resources/application-local.properties` file. The local profile disables Hibernate schema updates (`ddl-auto=none`), so use a database whose schema is already prepared for this application.
 
-Set `GROQ_API_KEY` in the backend process environment. Do not put API keys in source control or frontend environment variables.
+Set `GROQ_API_KEY` and, for semantic retrieval, `COHERE_API_KEY` in the backend process environment. The Java process must inherit the variables; after setting a user-level Windows variable, open a new terminal before starting Spring Boot. Do not put API keys in source control or frontend environment variables.
 
 From the backend directory, start Spring Boot with the local profile:
 
@@ -179,7 +211,13 @@ To create a production frontend bundle, run `npm run build` from the frontend di
 | `SPRING_DATASOURCE_USERNAME` | Backend | Database username; defaults to `postgres` |
 | `SPRING_DATASOURCE_PASSWORD` | Backend | Database password |
 | `JWT_SECRET` | Backend | Secret used to sign JWTs |
-| `GROQ_API_KEY` | Backend | Key for server-side diagram review requests |
+| `GROQ_API_KEY` | Backend | Key for server-side review synthesis |
+| `REVIEW_MODEL` | Backend | Groq model used for synthesis; defaults to `openai/gpt-oss-120b` |
+| `COHERE_API_KEY` | Backend | Enables server-side Cohere embedding requests; missing or failed calls fall back to full-text search |
+| `EMBEDDING_PROVIDER` | Backend | Defaults to `hosted-api` for Cohere; set to `none` for keyword-only retrieval |
+| `EMBEDDING_MODEL` | Backend | Defaults to `embed-v5.0-fast` |
+| `EMBEDDING_DIMENSIONS` | Backend | Defaults to `1536`; changing dimensions requires re-ingesting the stored embeddings |
+| `KNOWLEDGE_ONLY_APPROVED` | Backend | Defaults to `false`; set to `true` to expose only approved cards to search and citations |
 | `APP_ALLOWED_ORIGINS` | Backend | Comma-separated allowed browser origins; defaults to local Vite origins |
 | `VITE_API_URL` | Frontend | API base URL; defaults to `http://localhost:8080` |
 
@@ -198,7 +236,10 @@ Authenticated endpoints use `Authorization: Bearer <token>`. Account registratio
 | `GET`, `POST` | `/api/diagrams` | List or create your diagrams |
 | `GET`, `PUT`, `DELETE` | `/api/diagrams/{id}` | Read, update, or delete an accessible diagram |
 | `PATCH` | `/api/diagrams/{id}/name` | Rename a diagram |
-| `POST` | `/api/diagrams/{id}/review` | Request an AI review using Groq |
+| `GET` | `/api/diagrams/{id}/review` | Read the review for the current saved content; returns `204` when no cached result exists |
+| `POST` | `/api/diagrams/{id}/review` | Generate a review or return a matching cached response |
+| `POST` | `/api/diagrams/{id}/review?force=true` | Skip the cache lookup and generate a fresh review |
+| `GET` | `/api/knowledge/cards/{cardId}` | Read a cited card, subject to the approved-only setting |
 | `POST`, `DELETE` | `/api/diagrams/{id}/share` | Enable or revoke share-code collaboration |
 | `POST` | `/api/diagrams/join` | Join a shared diagram with a code |
 | `PATCH` | `/api/diagrams/{id}/visibility` | Change a diagram’s public/private visibility |
@@ -209,6 +250,22 @@ Authenticated endpoints use `Authorization: Bearer <token>`. Account registratio
 | `WS` | `/ws` | Connect to collaboration over STOMP; send to `/app/diagram/{id}/change` and subscribe to `/topic/diagram/{id}` |
 
 The backend returns structured, human-readable API errors. HTTP status codes remain part of the response for clients, while the accompanying message explains the issue in plain language.
+
+## Validation
+
+Run the backend unit and retrieval evaluation tests from `system-design-visualizer-api`:
+
+```bash
+mvn test
+```
+
+The retrieval evaluation uses ten local diagram cases and checks rule coverage plus relevant card recall in the top eight results. It reports recall@8 and fails below its documented 0.70 threshold. It does not call Cohere, Groq, or PostgreSQL.
+
+Build the frontend from `system-design-visualizer-frontend`:
+
+```bash
+npm run build
+```
 
 ## Repository layout
 
