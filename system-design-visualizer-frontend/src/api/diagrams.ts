@@ -6,7 +6,6 @@
 import { apiFetch } from './client';
 import type { Node, Edge } from 'reactflow';
 import type { DiagramNodeData } from '../components/DiagramNode';
-import type ReviewResponse from '../components/ReviewPanel';
 
 export interface DiagramSummary {
   id: number;
@@ -58,6 +57,36 @@ export interface ReviewResponse {
   missing: string[];
   bottlenecks: string[];
   alternative: string;
+  cached: boolean;
+  reviewedAt: string;
+  contentKey: string;
+  findings: ReviewFinding[];
+  strengths: string[];
+  summary: string;
+  deterministicOnly: boolean;
+}
+
+export interface ReviewCitation {
+  cardId: string;
+  title: string;
+}
+
+export interface ReviewFinding {
+  ruleId: string;
+  severity: 'high' | 'medium' | 'low';
+  title: string;
+  nodeIds: string[];
+  evidence: string;
+  recommendation: string;
+  source: 'deterministic' | 'retrieved';
+  citations: ReviewCitation[];
+}
+
+export interface KnowledgeCard {
+  cardId: string;
+  title: string;
+  topic: string;
+  body: string;
 }
 
 //real time collaboration
@@ -104,8 +133,17 @@ export function joinByCode(code: string, token: string): Promise<{ diagramId: nu
 }
 
 
-export function reviewDiagram(id: number, token: string): Promise<ReviewResponse> {
-  return apiFetch<ReviewResponse>(`/api/diagrams/${id}/review`, { method: 'POST' }, token);
+export async function getDiagramReview(id: number, token: string): Promise<ReviewResponse | null> {
+  const result = await apiFetch<ReviewResponse | undefined>(`/api/diagrams/${id}/review`, { method: 'GET' }, token);
+  return result ?? null;
+}
+
+export function reviewDiagram(id: number, token: string, force = false): Promise<ReviewResponse> {
+  return apiFetch<ReviewResponse>(`/api/diagrams/${id}/review${force ? '?force=true' : ''}`, { method: 'POST' }, token);
+}
+
+export function getKnowledgeCard(cardId: string, token: string): Promise<KnowledgeCard> {
+  return apiFetch<KnowledgeCard>(`/api/knowledge/cards/${encodeURIComponent(cardId)}`, { method: 'GET' }, token);
 }
 
 export function listDiagrams(token: string): Promise<DiagramSummary[]> {

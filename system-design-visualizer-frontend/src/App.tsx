@@ -65,7 +65,7 @@ import ReviewPanel from './components/ReviewPanel';
 import GlobalSearch from './components/GlobalSearch';
 import VersionsModal from './components/VersionsModal';
 import PublicDiagramPage from './components/PublicDiagramPage';
-import { reviewDiagram, type ReviewResponse } from './api/diagrams';
+import { getDiagramReview, reviewDiagram, type ReviewResponse } from './api/diagrams';
 import type { StompSubscription } from '@stomp/stompjs';
 
 
@@ -609,9 +609,24 @@ const handleReview = async () => {
   }
   setShowReview(true);
   setReviewLoading(true);
+  setReviewData(null);
   setReviewError(null);
   try {
-    const result = await reviewDiagram(currentDiagramId, token);
+    const result = await getDiagramReview(currentDiagramId, token);
+    setReviewData(result);
+  } catch (err) {
+    setReviewError(err instanceof Error ? err.message : 'Could not load the saved review');
+  } finally {
+    setReviewLoading(false);
+  }
+};
+
+const runReview = async (force = false) => {
+  if (!token || currentDiagramId === null) return;
+  setReviewLoading(true);
+  setReviewError(null);
+  try {
+    const result = await reviewDiagram(currentDiagramId, token, force);
     setReviewData(result);
   } catch (err) {
     setReviewError(err instanceof Error ? err.message : 'Review failed');
@@ -896,6 +911,9 @@ const participants = diagramIdParam && collaborationConnected
             review={reviewData}
             loading={reviewLoading}
             error={reviewError}
+            token={token}
+            onRunReview={() => void runReview(false)}
+            onForceReview={() => void runReview(true)}
             onClose={() => setShowReview(false)}
         />
         <ConnectionErrorToast
