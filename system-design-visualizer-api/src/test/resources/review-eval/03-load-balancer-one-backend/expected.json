@@ -1,0 +1,1 @@
+{"ruleIds":["LB_FEWER_THAN_TWO_BACKENDS","READ_PATH_WITHOUT_CACHE"],"cardIds":["load-balancing-01","health-checks-01","cache-aside-01"]}

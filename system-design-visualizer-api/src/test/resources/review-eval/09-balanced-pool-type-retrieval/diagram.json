@@ -1,0 +1,1 @@
+{"nodes":[{"id":"lb","data":{"label":"Load balancer","componentType":"loadbalancer"}},{"id":"api1","data":{"label":"API 1","componentType":"server"}},{"id":"api2","data":{"label":"API 2","componentType":"server"}}],"edges":[{"source":"lb","target":"api1"},{"source":"lb","target":"api2"}]}

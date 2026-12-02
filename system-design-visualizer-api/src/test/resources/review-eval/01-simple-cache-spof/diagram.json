@@ -1,0 +1,1 @@
+{"nodes":[{"id":"client","data":{"label":"Client","componentType":"client"}},{"id":"api","data":{"label":"API server","componentType":"server"}},{"id":"db","data":{"label":"Primary database","componentType":"database"}}],"edges":[{"source":"client","target":"api"},{"source":"api","target":"db"}]}

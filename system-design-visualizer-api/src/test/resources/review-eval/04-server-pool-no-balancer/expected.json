@@ -1,0 +1,1 @@
+{"ruleIds":["SERVER_POOL_WITHOUT_LOAD_BALANCER","READ_PATH_WITHOUT_CACHE"],"cardIds":["load-balancing-01","cache-aside-01","cache-invalidation-01"]}

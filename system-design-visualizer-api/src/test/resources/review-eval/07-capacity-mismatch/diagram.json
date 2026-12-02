@@ -1,0 +1,1 @@
+{"nodes":[{"id":"gw","data":{"label":"API gateway","componentType":"gateway"}},{"id":"api","data":{"label":"API server","componentType":"server"}}],"edges":[{"source":"gw","target":"api"}]}

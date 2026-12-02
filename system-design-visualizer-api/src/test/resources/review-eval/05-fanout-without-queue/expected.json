@@ -1,0 +1,1 @@
+{"ruleIds":["FANOUT_WITHOUT_QUEUE"],"cardIds":["async-processing-01","idempotency-retries-01","backpressure-01"]}

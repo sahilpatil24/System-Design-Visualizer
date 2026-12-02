@@ -1,0 +1,1 @@
+{"nodes":[{"id":"api","data":{"label":"API server","componentType":"server"}},{"id":"db","data":{"label":"Database","componentType":"database"}},{"id":"cache","data":{"label":"Cache","componentType":"cache"}},{"id":"gw","data":{"label":"Gateway","componentType":"gateway"}}],"edges":[{"source":"api","target":"db"},{"source":"api","target":"cache"},{"source":"api","target":"gw"}]}

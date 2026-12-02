@@ -1,0 +1,1 @@
+{"ruleIds":["SPOF_COMPONENT","DATABASE_NO_REPLICA","READ_PATH_WITHOUT_CACHE"],"cardIds":["high-availability-01","database-replication-01","cache-aside-01"]}
