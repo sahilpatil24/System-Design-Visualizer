@@ -8,6 +8,7 @@ import com.sdv.api.diagram.dto.DiagramResponse;
 import com.sdv.api.diagram.dto.DiagramSummary;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
@@ -37,8 +38,17 @@ public class DiagramController {
     }
 
     @PostMapping("/{id}/review")
-    public ReviewResponse review(@PathVariable Long id, Authentication authentication) {
-        return diagramReviewService.review(id, authentication.getName());
+    public ReviewResponse review(@PathVariable Long id,
+                                @RequestParam(name = "force", defaultValue = "false") boolean force,
+                                Authentication authentication) {
+        return diagramReviewService.review(id, authentication.getName(), force);
+    }
+
+    @GetMapping("/{id}/review")
+    public ResponseEntity<ReviewResponse> getReview(@PathVariable Long id, Authentication authentication) {
+        return diagramReviewService.getCachedReview(id, authentication.getName())
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
 

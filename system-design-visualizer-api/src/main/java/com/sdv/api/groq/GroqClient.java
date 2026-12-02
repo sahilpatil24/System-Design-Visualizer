@@ -29,10 +29,14 @@ public class GroqClient {
     }
 
     public String chat(String systemPrompt, String userMessage) {
-        GroqRequest request = new GroqRequest(model, List.of(
+        return chat(systemPrompt, userMessage, model, 800);
+    }
+
+    public String chat(String systemPrompt, String userMessage, String requestedModel, int maxTokens) {
+        GroqRequest request = new GroqRequest(requestedModel, List.of(
                 new GroqMessage("system", systemPrompt),
                 new GroqMessage("user", userMessage)
-        ));
+        ), maxTokens);
 
         // Groq's response shape matches OpenAI's:
         // { "choices": [ { "message": { "content": "..." } } ] }
